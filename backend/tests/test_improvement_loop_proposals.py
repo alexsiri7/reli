@@ -10,6 +10,7 @@ proposals and experiments, and rewrote parts of #1932's requirements; those are 
 acceptance tests, not here.
 """
 
+from backend import db_models
 from backend.mcp_server import get_scheduled_instructions
 
 LOOP_TAG = "#ImprovementLoop"
@@ -55,6 +56,12 @@ def test_the_loop_is_skipped_until_seven_days_have_passed():
     assert LOOP_TAG in text
     assert WEEKLY in text
     assert SKIP_LOOP in text
+
+
+def test_the_prompt_writes_the_loop_tag_the_module_defines():
+    """``INTERNAL_TAGS`` keeps the loop's Thing undated and off ``due_for_checkin`` by this literal,
+    so the prompt must tag it with the constant the code holds."""
+    assert LOOP_TAG == db_models.IMPROVEMENT_LOOP_TAG
 
 
 def test_friction_seen_once_makes_no_proposal():
