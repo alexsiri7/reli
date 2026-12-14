@@ -17,7 +17,16 @@ Once every 7 days, after its usual work, the learning pass SHALL run the improve
 
 ### Requirement: Outcomes and friction are measured, not guessed
 
-The loop SHALL measure each week from what the owner did, not from what he said he would do, and SHALL store every measure with its week in the "#ImprovementLoop" Thing's notes. It SHALL measure two outcomes: the number of days in the week with at least one completed un-reminder habit, and the share of questions put to the owner (morning conversation and Lachesis) that he answered himself rather than leaving to a default or skipping, with the median time to answer. It SHALL also measure supporting signals: captures still "#New" after 7 days, briefing items carried forward on 3 or more mornings, habits firing with no completion, journal questions answered, missed scheduled runs, and Things Claude created that the owner archived as not worth tracking. A source that is not attached SHALL be recorded as missing, not as zero.
+The loop SHALL measure each week from what the owner did, not from what he said he would do, and SHALL store every measure with its week in the "#ImprovementLoop" Thing's notes. It SHALL measure two outcomes: the number of days in the week with at least one completed un-reminder habit, and the share of questions put to the owner (morning conversation and Lachesis) that he answered himself rather than leaving to a default or skipping, with the median time to answer.
+
+#### Scenario: Answer rate
+- GIVEN 20 questions were put to the owner this week and he answered 15, with 5 left to their defaults
+- WHEN the loop measures the week
+- THEN the answer rate is recorded as 75%, with the median time to answer
+
+### Requirement: A missing source is not a zero
+
+A measure whose source is not attached SHALL be recorded as missing, not as zero.
 
 #### Scenario: A week with the un-reminder connector missing
 - GIVEN the un-reminder connector was not attached this week
@@ -25,10 +34,14 @@ The loop SHALL measure each week from what the owner did, not from what he said 
 - THEN habit completion days are recorded as missing
 - AND not as zero
 
-#### Scenario: Answer rate
-- GIVEN 20 questions were put to the owner this week and he answered 15, with 5 left to their defaults
+### Requirement: Supporting signals are measured beside the outcomes
+
+Each week the loop SHALL also measure supporting signals: captures still "#New" after 7 days, briefing items carried forward on 3 or more mornings, habits firing with no completion, journal questions answered, missed scheduled runs, and Things Claude created that the owner archived as not worth tracking.
+
+#### Scenario: A capture left unsorted
+- GIVEN a capture has been "#New" for 8 days
 - WHEN the loop measures the week
-- THEN the answer rate is recorded as 75%, with the median time to answer
+- THEN it is counted among the captures still "#New" after 7 days
 
 ### Requirement: A baseline comes first
 
@@ -41,12 +54,21 @@ The loop SHALL record measures for at least 2 weeks before making any proposal, 
 
 ### Requirement: Proposals come from the owner's data and from research
 
-The loop SHALL draw proposals from two sources: friction seen in at least two separate weeks or on at least 4 of the last 7 days, and published research on ADHD and on behaviour change in adults. A research-based proposal SHALL cite the source it found and opened, say what kind of evidence it is (systematic review, randomised trial, smaller study or expert opinion), prefer reviews and trials, and say which of the owner's measured problems it addresses. Popular articles with no study behind them SHALL NOT be used as evidence. The loop SHALL make at most two proposals a week, at most one of them research-based, and SHALL NOT propose a change the owner already rejected, checked first against Lachesis's answered questions.
+The loop SHALL draw proposals from two sources: friction seen in at least two separate weeks or on at least 4 of the last 7 days, and published research on ADHD and on behaviour change in adults. The loop SHALL make at most two proposals a week, at most one of them research-based, and SHALL NOT propose a change the owner already rejected, checked first against Lachesis's answered questions.
 
 #### Scenario: One-off friction
 - GIVEN the owner skipped the habit question once this week
 - WHEN the loop runs
 - THEN no proposal is made about it
+
+#### Scenario: A rejected idea
+- GIVEN the owner answered no to a proposal to shorten the morning conversation
+- WHEN the same friction appears again
+- THEN the loop does not propose it again
+
+### Requirement: A research-based proposal names its evidence
+
+A research-based proposal SHALL cite the source the loop found and opened, say what kind of evidence it is (systematic review, randomised trial, smaller study or expert opinion), prefer reviews and trials, and say which of the owner's measured problems it addresses. Popular articles with no study behind them SHALL NOT be used as evidence.
 
 #### Scenario: A research-based proposal
 - GIVEN captures stay "#New" for weeks
@@ -54,14 +76,9 @@ The loop SHALL draw proposals from two sources: friction seen in at least two se
 - WHEN it proposes trying that technique
 - THEN the proposal cites the trial, calls it a randomised trial, and names the #New measure it should move
 
-#### Scenario: A rejected idea
-- GIVEN the owner answered no to a proposal to shorten the morning conversation
-- WHEN the same friction appears again
-- THEN the loop does not propose it again
-
 ### Requirement: Proposals reach the owner as Lachesis questions
 
-Each proposal SHALL name the tool it is for, the change in one or two sentences, the evidence, the measure it should move, the target and how the experiment will run. When a Lachesis connector is attached, each proposal SHALL be filed with ask_question of kind improvement in the tool's repository, blocking no issue, with choices to accept, accept with a change, or reject, and a default of reject. The loop SHALL NOT propose a spec change, open an issue or change any tool itself: an accepted proposal becomes a spec change only through the usual Lachesis workflow. When no Lachesis connector is attached, the proposals SHALL go into the briefing's decisions instead.
+Each proposal SHALL name the tool it is for, the change in one or two sentences, the evidence, the measure it should move, the target and how the experiment will run. When a Lachesis connector is attached, each proposal SHALL be filed with ask_question of kind improvement in the tool's repository, blocking no issue, with choices to accept, accept with a change, or reject, and a default of reject.
 
 #### Scenario: A proposal for un-reminder
 - GIVEN the loop proposes making un-reminder's level-0 asks smaller
@@ -69,10 +86,24 @@ Each proposal SHALL name the tool it is for, the change in one or two sentences,
 - THEN an improvement question appears in alexsiri7/un-reminder's Lachesis queue with its evidence, measure, target and experiment plan
 - AND no spec change or issue is opened
 
+### Requirement: Without Lachesis, proposals go into the briefing
+
+When no Lachesis connector is attached, the proposals SHALL go into the briefing's decisions instead.
+
 #### Scenario: No Lachesis connector
 - GIVEN the learning task has no Lachesis connector
 - WHEN the loop makes a proposal
 - THEN it appears under the next briefing's decisions
+
+### Requirement: The loop proposes and never changes a tool itself
+
+The loop SHALL NOT propose a spec change, open an issue or change any tool itself: an accepted proposal becomes a spec change only through the usual Lachesis workflow.
+
+#### Scenario: An accepted proposal
+- GIVEN the owner accepts a proposal to change Reli's morning conversation
+- WHEN the loop next runs
+- THEN it opens no issue and edits no spec or tool
+- AND the change reaches the spec only through the Lachesis workflow
 
 ### Requirement: Accepted changes run as personal experiments
 
