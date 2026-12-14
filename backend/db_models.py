@@ -126,12 +126,15 @@ SCHEDULED_TASK_TAG = "#ScheduledTask"
 #: The day's briefing the resolution pass writes for the morning conversation (#1413).
 BRIEFING_TAG = "#Briefing"
 
-#: Reli's own records (#1516): the user model, the heartbeats and the briefings. None of them is
+#: One Thing per un-reminder habit, carrying its trigger counts, kept by the resolution pass (#1926).
+HABIT_TAG = "#Habit"
+
+#: Reli's own records (#1516): the user model, the heartbeats, the briefings and the habit counts. None of them is
 #: something the owner captured, so none gets a default check-in date or ``NEW_TAG`` on create, and
 #: ``queries.due_for_checkin`` leaves them out even when one carries a date — a heartbeat does by
 #: design. This tuple is the only place the set is written; ``backend/tests/test_capture_defaults.py``
-#: fails if a literal reappears elsewhere, so a sixth internal tag is a one-line change here.
-INTERNAL_TAGS = (USER_TAG, PREFERENCE_TAG, OBSERVATION_TAG, SCHEDULED_TASK_TAG, BRIEFING_TAG)
+#: fails if a literal reappears elsewhere, so another internal tag is a one-line change here.
+INTERNAL_TAGS = (USER_TAG, PREFERENCE_TAG, OBSERVATION_TAG, SCHEDULED_TASK_TAG, BRIEFING_TAG, HABIT_TAG)
 
 #: Not yet talked through (#1516). ``service.create_thing`` applies it to every capture outside
 #: ``INTERNAL_TAGS``; the morning conversation removes it once the Thing has been discussed, and

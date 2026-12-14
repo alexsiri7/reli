@@ -8,7 +8,7 @@ Proactivity in Reli is a query, not an inference. The questions a PA needs answe
 
 ### Requirement: What is due for check-in
 
-The system SHALL list active Things whose check-in date is on or before a given date (today by default), most important first. Reli's own records — the "#User" anchor, preferences, observations, scheduled-task heartbeats and briefings — SHALL never appear in this list, dated or not.
+The system SHALL list active Things whose check-in date is on or before a given date (today by default), most important first. Reli's own records — the "#User" anchor, preferences, observations, scheduled-task heartbeats, briefings and un-reminder habits — SHALL never appear in this list, dated or not.
 
 #### Scenario: Due today
 - GIVEN an active Thing dated yesterday and one dated next week

@@ -36,7 +36,9 @@ that in the briefing rather than resolving nothing. The morning conversation car
 it reads today's calendar through the Calendar connector before presenting the briefing. It also
 takes the user's Kindred connector when they have one, and ends on a question about the previous
 day that it saves there as a Kindred entry; without it, that question is not asked. The learning
-pass reads only the journal and the graph, so it needs neither.
+pass reads only the journal and the graph, so it needs neither. An **un-reminder connector** on
+the resolution pass is optional (#1926): with it, the pass keeps each habit's trigger counts in
+the graph; without it, the pass says nothing about habits.
 
 ## The three passes
 
@@ -71,6 +73,10 @@ In this order, each depending on what the one before it wrote:
   `checkin_date`, with `unresolved`, `decisions`, `learned` and `conflicts` in its notes and a
   `References` edge to every Thing it mentions. The morning conversation archives it once it has
   been presented.
+- One `#Habit` Thing per un-reminder habit, when the resolution pass has an un-reminder connector:
+  the counts of completed, opened, later, dismissed and expired triggers for the last 7 and 30
+  days in its notes. A habit with no completion in 14 days that keeps firing is listed in the
+  briefing's `unresolved`.
 - `#Observation` Things standing for the journal entries a preference cites, and the `#Preference`
   Things themselves, exactly as an interactive session records them.
 - On the captures the morning conversation filled in: a description, notes, a check-in date the

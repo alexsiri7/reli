@@ -1,7 +1,7 @@
 """What a capture gets on create, and what Reli's own records do not (#1516).
 
 A Thing with no check-in date never surfaces again, so ``create_thing`` dates a capture tomorrow and
-marks it ``#New``; the five internal tags in ``INTERNAL_TAGS`` opt a Thing out of both, and out of
+marks it ``#New``; the internal tags in ``INTERNAL_TAGS`` opt a Thing out of both, and out of
 ``due_for_checkin`` even when it carries a date. The set is written once, in ``db_models``, and the
 last test here is what keeps it that way.
 """
@@ -13,6 +13,7 @@ import pytest
 
 from backend.db_models import (
     BRIEFING_TAG,
+    HABIT_TAG,
     INTERNAL_TAGS,
     NEW_TAG,
     OBSERVATION_TAG,
@@ -114,14 +115,21 @@ def test_an_internal_record_is_still_found_by_its_tag(session, tag):
 # --- One definition --------------------------------------------------------
 
 
-def test_the_internal_tags_are_the_five_the_requirement_names():
-    assert set(INTERNAL_TAGS) == {USER_TAG, PREFERENCE_TAG, OBSERVATION_TAG, SCHEDULED_TASK_TAG, BRIEFING_TAG}
+def test_the_internal_tags_are_the_six_the_requirements_name():
+    assert set(INTERNAL_TAGS) == {
+        USER_TAG,
+        PREFERENCE_TAG,
+        OBSERVATION_TAG,
+        SCHEDULED_TASK_TAG,
+        BRIEFING_TAG,
+        HABIT_TAG,
+    }
     assert len(INTERNAL_TAGS) == len(set(INTERNAL_TAGS))
 
 
 @pytest.mark.parametrize("tag", [*INTERNAL_TAGS, NEW_TAG])
 def test_each_tag_literal_is_written_once_in_the_backend(tag):
-    """A sixth internal tag must be a one-line change to ``INTERNAL_TAGS``.
+    """Another internal tag must be a one-line change to ``INTERNAL_TAGS``.
 
     That holds only while every other module reaches the tags through the constants, so the
     literal itself may appear in ``db_models.py`` and nowhere else under ``backend/``.

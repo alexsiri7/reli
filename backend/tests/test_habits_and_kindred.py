@@ -8,8 +8,6 @@ one obvious place. The files wrap their lines and the literals do not, so the te
 with its whitespace collapsed.
 """
 
-import pytest
-
 from backend.mcp_server import get_scheduled_instructions
 
 HABIT_TAG = "#Habit"
@@ -18,6 +16,10 @@ OUTCOMES = "completed, opened, later, dismissed and expired"
 WINDOWS = "last 7 and 30 days"
 IGNORED = "no completion in 14 days"
 LISTED_ONCE = "once, with those counts"
+SILENT_WITHOUT_CONNECTOR = "say nothing about habits anywhere"
+READ_ONLY = "never change, pause or complete anything in un-reminder"
+COUNTS_REPLACED = "replacing the previous counts rather than added to them"
+OTHER_NOTES_KEPT = "every other key on them stays"
 
 HABIT_CHOICES = "keeping it, making its ask smaller, changing when it fires, or pausing it"
 COUNTS_IN_ONE_LINE = "the counts beyond one line"
@@ -35,14 +37,31 @@ NOT_COPIED = "copied into Reli"
 NOTHING_SAVED = "nothing is saved"
 NOT_ASKED_AGAIN = "asked again that day"
 
-RESOLUTION_PENDING = pytest.mark.xfail(strict=True, reason="#1926 implements spec change #1924")
-
 
 def _text(pass_name):
     return " ".join(get_scheduled_instructions(pass_name).split())
 
 
-@RESOLUTION_PENDING
+def test_without_an_unreminder_connector_the_briefing_says_nothing_about_habits():
+    """Scenario: No un-reminder connector."""
+    assert SILENT_WITHOUT_CONNECTOR in _text("resolution")
+
+
+def test_the_resolution_pass_reads_unreminder_read_only():
+    """Requirement: The resolution pass reads un-reminder outcomes, read-only."""
+    assert READ_ONLY in _text("resolution")
+
+
+def test_each_night_the_habit_counts_replace_the_previous_ones():
+    """Requirement: a habit's 7- and 30-day counts are a rolling window, never an accumulation."""
+    assert COUNTS_REPLACED in _text("resolution")
+
+
+def test_the_habit_counts_leave_the_rest_of_the_notes_in_place():
+    """Requirement: a later write-back to a habit's Thing survives the next night's counts."""
+    assert OTHER_NOTES_KEPT in _text("resolution")
+
+
 def test_an_ignored_habit_keeps_its_counts_and_is_listed_once_as_unresolved():
     """Scenario: A habit being ignored."""
     text = _text("resolution")
@@ -55,7 +74,6 @@ def test_an_ignored_habit_keeps_its_counts_and_is_listed_once_as_unresolved():
     assert LISTED_ONCE in text
 
 
-@RESOLUTION_PENDING
 def test_a_habit_going_well_has_its_counts_updated_and_stays_out_of_the_briefing():
     """Scenario: A habit going well."""
     text = _text("resolution")

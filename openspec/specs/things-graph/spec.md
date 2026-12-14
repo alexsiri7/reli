@@ -99,7 +99,7 @@ Updating a Thing SHALL replace each field given with the value given and leave e
 
 ### Requirement: A capture is dated and marked for discussion
 
-A Thing created without a check-in date SHALL be given tomorrow's date in Europe/London; a date passed explicitly SHALL be kept. A newly created Thing SHALL be tagged "#New", meaning not yet talked through with the owner. Reli's own records — the "#User" anchor, preferences, observations, scheduled-task heartbeats and briefings — SHALL receive neither the default date nor the "#New" mark. After the one-off backfill, no active Thing of the owner's SHALL be without a check-in date.
+A Thing created without a check-in date SHALL be given tomorrow's date in Europe/London; a date passed explicitly SHALL be kept. A newly created Thing SHALL be tagged "#New", meaning not yet talked through with the owner. Reli's own records — the "#User" anchor, preferences, observations, heartbeats, briefings and habits — SHALL receive neither the default date nor the "#New" mark. After the one-off backfill, no active Thing of the owner's SHALL be without a check-in date.
 
 #### Scenario: Bare capture on the go
 - GIVEN it is Monday in Europe/London
