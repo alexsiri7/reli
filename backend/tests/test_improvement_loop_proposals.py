@@ -37,6 +37,8 @@ TARGET = "the target"
 
 NO_LACHESIS = "no Lachesis connector"
 DECISIONS = "decisions"
+OWN_RECORD = "notes.proposals"
+ALREADY_LISTED = "never propose a change already listed there"
 
 SPEC_CHANGE = "spec change"
 OPEN_AN_ISSUE = "open an issue"
@@ -108,6 +110,14 @@ def test_without_lachesis_proposals_go_into_the_briefing_decisions():
 
     assert NO_LACHESIS in text
     assert DECISIONS in text
+
+
+def test_without_lachesis_a_rejected_proposal_is_not_proposed_again():
+    """Scenario: A rejected idea, when no Lachesis connector holds the owner's answers."""
+    text = _text()
+
+    assert OWN_RECORD in text
+    assert ALREADY_LISTED in text
 
 
 def test_an_accepted_proposal_changes_no_tool_and_opens_no_issue():
