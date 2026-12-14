@@ -277,8 +277,8 @@ through the same Google sign-in. The task itself holds one line that fetches its
 `get_scheduled_instructions` (#1506), so what runs is what the repository holds and there is no
 pasted copy to drift. The resolution pass and the morning conversation also carry the
 user's own Calendar and Gmail connectors: a check-in is settled by the session reading the
-confirmation itself (#1487). The learning pass reads only the journal and the graph, so it needs
-neither. Nothing runs on a schedule inside Reli, and nothing here may be turned into a background
+confirmation itself (#1487). The learning pass needs neither, but its task needs web search for
+the improvement loop's research-based proposals (#1937). Nothing runs on a schedule inside Reli, and nothing here may be turned into a background
 task in the service.
 [`prompts/scheduled/README.md`](prompts/scheduled/README.md) describes what the passes leave in the
 graph.
@@ -291,7 +291,7 @@ unattended.** Those are human steps, in the same class as the Google consent ste
    `prompts/scheduled/README.md` — the resolution pass overnight, the learning pass at least half
    an hour later, the morning conversation in waking hours — each with the Reli connector, and
    the resolution pass and the morning conversation also with the user's Calendar and Gmail
-   connectors;
+   connectors, and the learning pass with web search enabled;
 2. watches the first night. Reliability is *observed*, not assumed, and there is no external
    check: the owner is what makes running the trial in production safe.
 
