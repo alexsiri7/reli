@@ -83,7 +83,8 @@ In this order, each depending on what the one before it wrote:
   days in its notes. A habit with no completion in 14 days that keeps firing is listed in the
   briefing's `unresolved`.
 - One `#ImprovementLoop` Thing, titled `Improvement loop`, never archived: the date the learning
-  pass last ran the improvement loop, and the friction it saw each week, in its notes.
+  pass last ran the improvement loop, the friction it saw each week and the proposals it made,
+  in its notes.
 - `#Observation` Things standing for the journal entries a preference cites, and the `#Preference`
   Things themselves, exactly as an interactive session records them.
 - On the captures the morning conversation filled in: a description, notes, a check-in date the

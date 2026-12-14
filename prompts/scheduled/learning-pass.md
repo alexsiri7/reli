@@ -138,8 +138,10 @@ on at least 4 of the last 7 days; seen once, it is not a pattern and nothing is 
 most two proposals a week, and none when nothing qualifies. Never propose a change the owner
 already rejected: with a Lachesis connector, `search_answered_questions` for it first, and an
 idea he turned down among Lachesis's answered questions stays turned down when the same friction
-comes back. Without one there is no record of his answers, so do not put a proposal in the
-briefing a second time.
+comes back. Without one, Lachesis holds no record of his answers, so the loop keeps its own:
+every proposal it makes is noted under `notes.proposals` on the loop's Thing, keyed by today's
+date, naming the tool and the change. Before putting a proposal in the briefing, read those notes,
+and never propose a change already listed there — he has seen it, and his answer stands.
 
 Each proposal names the tool it is for, the change in one or two sentences, the evidence — which
 friction, on which days, with the ids of the Things that show it — the measure it should move,
@@ -157,7 +159,7 @@ an accepted proposal becomes a spec change only through the usual Lachesis workf
 not this pass.
 
 Last, `update_thing` the loop's Thing: `notes` with `last_run` set to today's date and this
-week's `friction` added, reading the notes first and writing the union.
+week's `friction` and `proposals` added, reading the notes first and writing the union.
 
 ## Finish
 
