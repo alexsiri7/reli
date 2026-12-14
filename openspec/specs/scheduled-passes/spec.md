@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The proactive half of the PA is three claude.ai scheduled sessions with Reli attached, not anything running inside Reli. Overnight they settle what they can without the owner and learn from the journal; in the morning a conversation presents only the residue that needs a person and writes the owner's answers straight back. Silence is the goal: a loop closed without telling the owner is the best outcome.
+The proactive half of the PA is three claude.ai scheduled sessions with Reli attached, not anything running inside Reli. Overnight they settle what they can without the owner and learn from the journal; in the morning a conversation presents only the residue that needs a person and writes the owner's answers straight back. Silence is the goal: a loop closed without telling the owner is the best outcome. The morning conversation is also the one place the owner hears from his other personal tools, un-reminder and Kindred, so that he never has to open them.
 
 ## Requirements
 
@@ -121,6 +121,22 @@ An obligation that cannot wait for the morning SHALL also go first under the bri
 - WHEN the resolution pass captures it
 - THEN it also goes first under the briefing's decisions, saying why
 
+### Requirement: The resolution pass reads un-reminder outcomes
+
+When an un-reminder connector is attached to the session, the resolution pass SHALL read the habit triggers and outcomes since its previous run, read-only. It SHALL keep one Thing per un-reminder habit, tagged "#Habit", creating it as "claude_scheduled" the first time a habit appears, and SHALL record in its notes the counts of completed, opened, later, dismissed and expired triggers for the last 7 and 30 days. A habit with no completion in 14 days while its triggers keep firing SHALL be added to the briefing's unresolved list once, with those counts. When the connector is not attached, the pass SHALL say nothing about habits.
+
+#### Scenario: A habit being ignored
+- GIVEN "meditate" fired 20 times in the last 14 days with no completion
+- WHEN the resolution pass runs
+- THEN the "meditate" Thing's notes carry the counts
+- AND the briefing's unresolved list mentions it once, with the counts
+
+#### Scenario: A habit going well
+- GIVEN "home gym" was completed 4 times this week
+- WHEN the resolution pass runs
+- THEN its counts are updated
+- AND the briefing says nothing about it
+
 ### Requirement: One briefing per morning
 
 The overnight passes SHALL leave one Thing tagged "#Briefing" per morning, titled "Briefing for YYYY-MM-DD" and dated that day, with notes "unresolved", "decisions", "learned" and "conflicts", and a References edge to every Thing it mentions. A quiet night SHALL still write a briefing with empty lists.
@@ -148,6 +164,31 @@ In waking hours the morning conversation SHALL load the "scheduling" and "voice"
 - GIVEN the owner answers a briefing item with "drop it"
 - WHEN the conversation continues
 - THEN that Thing is archived as "claude_interactive" in the same turn
+
+### Requirement: An ignored habit becomes one question
+
+When the briefing lists an ignored habit, the morning conversation SHALL ask about it once, as a single question with choices such as keeping it, making its ask smaller, changing when it fires, or pausing it, and SHALL NOT lecture or repeat the counts beyond one line. The answer SHALL be written back to the habit's Thing as "claude_interactive"; Reli SHALL NOT change anything in un-reminder.
+
+#### Scenario: Pausing a habit
+- GIVEN the briefing lists "meditate" as ignored
+- WHEN the owner answers "pause it"
+- THEN the "meditate" Thing's notes record that he chose to pause it, as "claude_interactive"
+- AND the conversation tells him in one line to switch it off in un-reminder
+
+### Requirement: The morning asks one journal question and saves it to Kindred
+
+When a Kindred connector is attached, the morning conversation SHALL end with one question about how the previous day went, answerable with a tap or a line. If the owner answers, it SHALL save a Kindred entry for that day from his answer in his own words, adding nothing he did not say, and SHALL link the entry's id in the notes of any Thing he mentioned. If he skips it, nothing SHALL be saved and it SHALL not be asked again that day. Kindred entries SHALL stay in Kindred: their text SHALL NOT be copied into Reli.
+
+#### Scenario: A one-line answer
+- GIVEN Kindred is attached
+- WHEN the owner answers "Tired, but the gym session felt good"
+- THEN a Kindred entry for yesterday holds that answer
+- AND the "home gym" Thing's notes link the entry's id, with none of its text
+
+#### Scenario: Skipped
+- GIVEN the owner skips the journal question
+- WHEN the conversation ends
+- THEN no Kindred entry is saved
 
 ### Requirement: The morning fills in bare captures
 
