@@ -113,10 +113,10 @@ days — a window that holds everything since this pass's `last_run`, and needs 
 night — read-only: never change, pause or complete anything in un-reminder. Keep one Thing per
 habit, tagged `#Habit` and titled with the habit's name; find them with
 `find_things(tags=["#Habit"])`, and create one with `create_thing` the first time a habit
-appears. Then `update_thing` its `notes` — read them first and write the union — with the counts
-of completed, opened, later, dismissed and expired triggers for the last 7 and 30 days, counted
-afresh from tonight's read and replacing the previous counts rather than added to them, and the
-date of its last completion, kept from the notes when the read holds none. A habit Thing is a
+appears. Then `update_thing` its `notes` with the counts of completed, opened, later, dismissed
+and expired triggers for the last 7 and 30 days, counted afresh from tonight's read and replacing
+the previous counts rather than added to them, and the date of its last completion — read the
+notes first only to keep that date when tonight's read holds none. A habit Thing is a
 record, not a check-in: give it no `checkin_date` and never archive it.
 
 A habit going well is only its counts: it stays out of the briefing. A habit with no completion

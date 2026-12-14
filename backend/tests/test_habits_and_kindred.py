@@ -18,6 +18,7 @@ IGNORED = "no completion in 14 days"
 LISTED_ONCE = "once, with those counts"
 SILENT_WITHOUT_CONNECTOR = "say nothing about habits anywhere"
 READ_ONLY = "never change, pause or complete anything in un-reminder"
+COUNTS_REPLACED = "replacing the previous counts rather than added to them"
 
 HABIT_CHOICES = "keeping it, making its ask smaller, changing when it fires, or pausing it"
 COUNTS_IN_ONE_LINE = "the counts beyond one line"
@@ -48,6 +49,11 @@ def test_without_an_unreminder_connector_the_briefing_says_nothing_about_habits(
 def test_the_resolution_pass_reads_unreminder_read_only():
     """Requirement: The resolution pass reads un-reminder outcomes, read-only."""
     assert READ_ONLY in _text("resolution")
+
+
+def test_each_night_the_habit_counts_replace_the_previous_ones():
+    """Requirement: a habit's 7- and 30-day counts are a rolling window, never an accumulation."""
+    assert COUNTS_REPLACED in _text("resolution")
 
 
 def test_an_ignored_habit_keeps_its_counts_and_is_listed_once_as_unresolved():
