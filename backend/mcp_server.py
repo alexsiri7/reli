@@ -181,7 +181,7 @@ def create_thing(
 
     A capture is tagged #New — not yet talked through — and, when no checkin_date is given, dated
     tomorrow (Europe/London) so it comes up in the morning rather than never. Reli's own records —
-    the user model, the heartbeats and the briefings — get neither.
+    the user model, the heartbeats, the briefings and the habits — get neither.
 
     Bounds: title up to 500 characters, description up to 100000, notes and urls each up to
     100000 bytes of JSON, at most 100 tags of up to 100 characters each. A write over a bound is
@@ -325,8 +325,8 @@ def relate(
     add_preference_evidence, which changes nothing on a repeat.
 
     Also refused: an edge from a Thing to itself, a ChildOf edge that would make a Thing its own
-    ancestor, and an EvidenceFor edge from a Thing tagged #User, #Preference, #ScheduledTask or
-    #Briefing.
+    ancestor, and an EvidenceFor edge from a Thing tagged #User, #Preference, #ScheduledTask,
+    #Briefing or #Habit.
 
     Args:
         actor: 'claude_interactive' or 'claude_scheduled'. Required.
@@ -466,8 +466,8 @@ def get_related(
 def due_for_checkin(as_of: date | None = None) -> list[dict[str, Any]]:
     """Active Things whose check-in date has arrived, most important first.
 
-    Reli's own records — the user model, the heartbeats and the briefings — are never listed, even
-    when dated; a heartbeat is checked through find_things on its tag.
+    Reli's own records — the user model, the heartbeats, the briefings and the habits — are never
+    listed, even when dated; a heartbeat is checked through find_things on its tag.
 
     Args:
         as_of: The date to judge against; today if omitted.
