@@ -14,6 +14,7 @@ import pytest
 from backend.db_models import (
     BRIEFING_TAG,
     HABIT_TAG,
+    IMPROVEMENT_LOOP_TAG,
     INTERNAL_TAGS,
     NEW_TAG,
     OBSERVATION_TAG,
@@ -115,7 +116,7 @@ def test_an_internal_record_is_still_found_by_its_tag(session, tag):
 # --- One definition --------------------------------------------------------
 
 
-def test_the_internal_tags_are_the_six_the_requirements_name():
+def test_the_internal_tags_are_the_seven_the_requirements_name():
     assert set(INTERNAL_TAGS) == {
         USER_TAG,
         PREFERENCE_TAG,
@@ -123,6 +124,7 @@ def test_the_internal_tags_are_the_six_the_requirements_name():
         SCHEDULED_TASK_TAG,
         BRIEFING_TAG,
         HABIT_TAG,
+        IMPROVEMENT_LOOP_TAG,
     }
     assert len(INTERNAL_TAGS) == len(set(INTERNAL_TAGS))
 
