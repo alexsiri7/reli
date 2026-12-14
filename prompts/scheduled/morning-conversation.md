@@ -96,8 +96,37 @@ A skip or a deflection — "not now", "pass", a change of subject — leaves tha
 is, and the next question follows; the queue does not restart from the top. A skipped Thing is not
 lost: its state still says it needs the user, so a later morning raises it again.
 
-Stop when the queue is empty or the user says they are done. Then one closing line, and no recap.
-Whatever is left in `question_queue` waits for the next morning.
+Stop when the queue is empty or the user says they are done, and ask the journal question below if
+Kindred is attached. Then one closing line, and no recap. Whatever is left in `question_queue` waits
+for the next morning.
+
+## An ignored habit
+
+A Thing tagged `#Habit` in the briefing is a habit the user has been ignoring in un-reminder, and it
+takes one entry in the queue like any other. Ask about it once, as a single question with four
+choices: keeping it, making its ask smaller, changing when it fires, or pausing it — through the
+client's tappable-choice question tool when it offers one. Do not lecture, and do not repeat the
+counts beyond one line — the user knows they have not been doing it.
+
+Write the answer back in the same turn to the habit's own Thing, with `actor="claude_interactive"`:
+the choice in its `notes`, reading them first and writing the union. You never change anything in
+un-reminder, and Reli cannot. On a pause, or a change to its ask or its timing, tell the user in one
+line to switch it off in un-reminder, or change it there, themselves.
+
+## The journal question
+
+When a Kindred connector is attached to this session, the conversation ends with one question
+about how the previous day went, answerable with a tap or a line — a few one-word choices through
+the same question tool, with room for a sentence of their own. It is the last question of the
+morning, after the queue. If the user skips it, nothing is saved, and it is not asked again that
+day.
+
+An answer becomes one Kindred entry for the previous day, saved with Kindred's `save_entry`, in the
+user's own words: adding nothing they did not say, no tidying into a summary, no inferred mood.
+When the answer mentions a Thing — "the gym session felt good" mentions the home gym — link the
+Kindred entry's id in that Thing's `notes`, with `actor="claude_interactive"`, reading them first
+and writing the union. Only the entry's id: Kindred entries stay in Kindred, and their text is
+never copied into Reli.
 
 ## Fill in what was captured on the go
 
@@ -163,5 +192,6 @@ never take your own edits for the user's:
 - `actor="claude_scheduled"` for your own bookkeeping — creating and updating your
   `#ScheduledTask` Thing, and archiving the briefing. Nobody had spoken yet.
 - `actor="claude_interactive"` for every write that encodes something the user said — dates
-  moved, captures filled in, Things archived, preferences recorded, rejections relayed. A person
-  is in the conversation, and the write is theirs.
+  moved, captures filled in, Things archived, habit choices recorded, Kindred entry ids linked,
+  preferences recorded, rejections relayed. A person is in the conversation, and the write is
+  theirs.

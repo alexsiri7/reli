@@ -36,7 +36,6 @@ NOTHING_SAVED = "nothing is saved"
 NOT_ASKED_AGAIN = "asked again that day"
 
 RESOLUTION_PENDING = pytest.mark.xfail(strict=True, reason="#1926 implements spec change #1924")
-MORNING_PENDING = pytest.mark.xfail(strict=True, reason="#1927 implements spec change #1924")
 
 
 def _text(pass_name):
@@ -67,7 +66,6 @@ def test_a_habit_going_well_has_its_counts_updated_and_stays_out_of_the_briefing
     assert IGNORED in text
 
 
-@MORNING_PENDING
 def test_pausing_an_ignored_habit_is_written_back_and_switched_off_in_unreminder():
     """Scenario: Pausing a habit."""
     text = _text("morning")
@@ -80,7 +78,6 @@ def test_pausing_an_ignored_habit_is_written_back_and_switched_off_in_unreminder
     assert UNREMINDER_UNTOUCHED in text
 
 
-@MORNING_PENDING
 def test_a_one_line_answer_is_saved_to_kindred_and_linked_by_id():
     """Scenario: A one-line answer."""
     text = _text("morning")
@@ -94,7 +91,6 @@ def test_a_one_line_answer_is_saved_to_kindred_and_linked_by_id():
     assert NOT_COPIED in text
 
 
-@MORNING_PENDING
 def test_a_skipped_journal_question_saves_nothing():
     """Scenario: Skipped."""
     text = _text("morning")
