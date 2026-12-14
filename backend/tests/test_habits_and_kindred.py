@@ -1,0 +1,105 @@
+"""Acceptance tests for spec change #1924: the morning brings in un-reminder outcomes and a Kindred question.
+
+The three requirements in ``openspec/specs/scheduled-passes/spec.md`` bind the resolution pass and
+the morning conversation, so each scenario is checked against the text that pass's scheduled task
+receives from ``get_scheduled_instructions``. Like ``test_scheduled_prompts.py``, this can prove
+only what the text tells a session, so every literal lives at the top and a wording change fails
+one obvious place. The files wrap their lines and the literals do not, so the text is compared
+with its whitespace collapsed.
+"""
+
+import pytest
+
+from backend.mcp_server import get_scheduled_instructions
+
+HABIT_TAG = "#Habit"
+UNREMINDER = "un-reminder"
+OUTCOMES = "completed, opened, later, dismissed and expired"
+WINDOWS = "last 7 and 30 days"
+IGNORED = "no completion in 14 days"
+LISTED_ONCE = "once, with those counts"
+
+HABIT_CHOICES = "keeping it, making its ask smaller, changing when it fires, or pausing it"
+COUNTS_IN_ONE_LINE = "the counts beyond one line"
+SWITCH_OFF = "switch it off in un-reminder"
+UNREMINDER_UNTOUCHED = "anything in un-reminder"
+INTERACTIVE = 'actor="claude_interactive"'
+
+KINDRED = "Kindred"
+JOURNAL_QUESTION = "how the previous day went"
+TAP_OR_LINE = "a tap or a line"
+OWN_WORDS = "own words"
+ADDING_NOTHING = "adding nothing"
+ENTRY_ID = "entry's id"
+NOT_COPIED = "copied into Reli"
+NOTHING_SAVED = "nothing is saved"
+NOT_ASKED_AGAIN = "asked again that day"
+
+RESOLUTION_PENDING = pytest.mark.xfail(strict=True, reason="#1926 implements spec change #1924")
+MORNING_PENDING = pytest.mark.xfail(strict=True, reason="#1927 implements spec change #1924")
+
+
+def _text(pass_name):
+    return " ".join(get_scheduled_instructions(pass_name).split())
+
+
+@RESOLUTION_PENDING
+def test_an_ignored_habit_keeps_its_counts_and_is_listed_once_as_unresolved():
+    """Scenario: A habit being ignored."""
+    text = _text("resolution")
+
+    assert UNREMINDER in text
+    assert HABIT_TAG in text
+    assert OUTCOMES in text
+    assert WINDOWS in text
+    assert IGNORED in text
+    assert LISTED_ONCE in text
+
+
+@RESOLUTION_PENDING
+def test_a_habit_going_well_has_its_counts_updated_and_stays_out_of_the_briefing():
+    """Scenario: A habit going well."""
+    text = _text("resolution")
+
+    assert HABIT_TAG in text
+    assert OUTCOMES in text
+    assert WINDOWS in text
+    assert IGNORED in text
+
+
+@MORNING_PENDING
+def test_pausing_an_ignored_habit_is_written_back_and_switched_off_in_unreminder():
+    """Scenario: Pausing a habit."""
+    text = _text("morning")
+
+    assert HABIT_TAG in text
+    assert HABIT_CHOICES in text
+    assert COUNTS_IN_ONE_LINE in text
+    assert INTERACTIVE in text
+    assert SWITCH_OFF in text
+    assert UNREMINDER_UNTOUCHED in text
+
+
+@MORNING_PENDING
+def test_a_one_line_answer_is_saved_to_kindred_and_linked_by_id():
+    """Scenario: A one-line answer."""
+    text = _text("morning")
+
+    assert KINDRED in text
+    assert JOURNAL_QUESTION in text
+    assert TAP_OR_LINE in text
+    assert OWN_WORDS in text
+    assert ADDING_NOTHING in text
+    assert ENTRY_ID in text
+    assert NOT_COPIED in text
+
+
+@MORNING_PENDING
+def test_a_skipped_journal_question_saves_nothing():
+    """Scenario: Skipped."""
+    text = _text("morning")
+
+    assert KINDRED in text
+    assert JOURNAL_QUESTION in text
+    assert NOTHING_SAVED in text
+    assert NOT_ASKED_AGAIN in text
