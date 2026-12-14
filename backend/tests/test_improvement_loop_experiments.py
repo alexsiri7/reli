@@ -11,8 +11,6 @@ this file holds the ones #1935 wrote, and the experiment plan #1935 added to #19
 proposal.
 """
 
-import pytest
-
 from backend.db_models import NEW_TAG
 from backend.mcp_server import get_scheduled_instructions
 
@@ -51,14 +49,11 @@ VERDICTS = "keep, revert or extend"
 WITH_THE_NUMBERS = "with the numbers"
 ONLY_THROUGH_THAT_QUESTION = "only through that question"
 
-LOOP_PENDING = pytest.mark.xfail(strict=True, reason="#1937 implements spec change #1935")
-
 
 def _text():
     return " ".join(get_scheduled_instructions("learning").split())
 
 
-@LOOP_PENDING
 def test_the_answer_rate_counts_only_questions_the_owner_answered():
     """Scenario: Answer rate."""
     text = _text()
@@ -70,7 +65,6 @@ def test_the_answer_rate_counts_only_questions_the_owner_answered():
     assert MEDIAN_TIME in text
 
 
-@LOOP_PENDING
 def test_a_measure_without_its_connector_is_missing_not_zero():
     """Scenario: A week with the un-reminder connector missing."""
     text = _text()
@@ -80,7 +74,6 @@ def test_a_measure_without_its_connector_is_missing_not_zero():
     assert NOT_AS_ZERO in text
 
 
-@LOOP_PENDING
 def test_a_capture_new_for_over_a_week_is_counted():
     """Scenario: A capture left unsorted."""
     text = _text()
@@ -90,7 +83,6 @@ def test_a_capture_new_for_over_a_week_is_counted():
     assert AFTER_SEVEN_DAYS in text
 
 
-@LOOP_PENDING
 def test_the_second_run_records_measures_and_proposes_nothing():
     """Scenario: The second run."""
     text = _text()
@@ -100,7 +92,6 @@ def test_the_second_run_records_measures_and_proposes_nothing():
     assert BASELINE in text
 
 
-@LOOP_PENDING
 def test_a_research_based_proposal_cites_its_kind_of_evidence_and_the_measure():
     """Scenario: A research-based proposal."""
     text = _text()
@@ -111,13 +102,11 @@ def test_a_research_based_proposal_cites_its_kind_of_evidence_and_the_measure():
     assert MEASURED_PROBLEMS in text
 
 
-@LOOP_PENDING
 def test_a_proposal_carries_its_experiment_plan():
     """Scenario: A proposal for un-reminder — the experiment plan."""
     assert EXPERIMENT_PLAN in _text()
 
 
-@LOOP_PENDING
 def test_two_accepted_changes_run_one_experiment_at_a_time():
     """Scenario: Two changes accepted in one week."""
     text = _text()
@@ -128,7 +117,6 @@ def test_two_accepted_changes_run_one_experiment_at_a_time():
     assert UNTIL_JUDGED in text
 
 
-@LOOP_PENDING
 def test_an_experiment_that_met_its_target_is_recommended_kept_with_its_numbers():
     """Scenario: A change that worked."""
     text = _text()
@@ -140,7 +128,6 @@ def test_an_experiment_that_met_its_target_is_recommended_kept_with_its_numbers(
     assert ONLY_THROUGH_THAT_QUESTION in text
 
 
-@LOOP_PENDING
 def test_an_experiment_that_hurt_an_outcome_is_recommended_reverted():
     """Scenario: A change that hurt an outcome."""
     text = _text()

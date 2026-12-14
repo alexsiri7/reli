@@ -117,13 +117,48 @@ and `decisions` empty — and put the missed run first under `decisions`.
 Once every 7 days, after everything above, run the improvement loop; on the other days skip the
 loop and go straight to Finish. `find_things(tags=["#ImprovementLoop"])`: one Thing, titled
 `Improvement loop`. If it is absent, create it with `create_thing`, tagged `#ImprovementLoop`,
-with the description "The improvement loop's last run and the friction it has seen, week by
-week." Read `notes.last_run`, a date: when it is fewer than 7 days before today, skip the loop.
-Never archive this Thing and never make it a child of anything — it is the loop's only memory of
-earlier weeks.
+with the description "The improvement loop's last run, its measures and the friction it has
+seen, week by week, and its experiments." Read `notes.last_run`, a date: when it is fewer than 7
+days before today, skip the loop. Never archive this Thing and never make it a child of anything —
+it is the loop's only memory of earlier weeks.
 
-The loop looks at how the owner's tools — Reli, un-reminder and Kindred — are working for him and
-proposes changes to them. It proposes; it never acts.
+The loop measures how the owner's tools — Reli, un-reminder and Kindred — are working for him,
+proposes changes to them, and runs the changes he accepts as experiments. It proposes and
+measures; it never acts.
+
+**Measures.** Measure the week from what the owner did, not from what he said he would do, and
+store every measure with its week under `notes.measures` on the loop's Thing, keyed by today's
+date. Two outcomes:
+
+- Habit days: the number of the last 7 days with at least one completed un-reminder habit, read
+  through the un-reminder connector attached to this session.
+- Answer rate: the share of the questions put to him this week that he answered himself rather
+  than skipping or leaving to a default, with the median time to answer. The morning
+  conversation's questions are the ones it actually asked: the lines under this week's dates in
+  `asked` on the `Morning conversation` Thing, each naming its Thing — a question left in its
+  queue was never put to him and does not count. One is answered when the journal shows a
+  `claude_interactive` write to its Thing that day, and its time runs from the write that added it
+  to `asked` (`get_thing_history` on the `Morning conversation` Thing) to that answer. With a
+  Lachesis connector, the questions put to him there this week count too, a question left to a
+  default counting as unanswered. 15 answered of 20, with 5 left to their defaults, is an answer
+  rate of 75%.
+
+Beside them, the supporting signals: captures still tagged `#New` after 7 days (`created_at` more
+than 7 days before today), briefing items carried forward on 3 or more mornings, `#Habit` Things
+whose triggers keep firing with no completion, journal questions answered (days with a Kindred
+entry, through a Kindred connector), missed scheduled runs (a `#ScheduledTask` heartbeat left
+due), and Things Claude created that the owner archived as not worth tracking.
+
+A measure whose source is not attached to this session — no un-reminder connector for habit days,
+no Kindred connector for journal questions answered — is recorded as missing, not as zero. A zero
+says he did nothing; a missing source says nothing about him, and a week compared against it would
+be judged on a fiction. Without a Lachesis connector the answer rate is the morning conversation's
+alone, and is recorded as that.
+
+**Baseline.** The loop records measures for at least 2 weeks before making any proposal: while
+`notes.measures` holds fewer than two earlier weeks, record this week's and propose nothing. The
+baseline is the latest 4 weeks recorded with no experiment running (all of them, while there are
+fewer); every experiment is judged against it.
 
 **Friction.** Over the last 7 days, look for where the tools got in his way: items the archived
 briefings (`find_things(tags=["#Briefing"], active=null)`) carried forward morning after morning,
@@ -133,33 +168,77 @@ left unanswered in `question_queue`. Note each kind of friction with the days it
 `notes.friction` on the loop's Thing, keyed by today's date, so a later week can tell whether it
 came back.
 
-**Proposals.** Friction becomes a proposal only when it was seen in at least two separate weeks or
-on at least 4 of the last 7 days; seen once, it is not a pattern and nothing is proposed. Make at
-most two proposals a week, and none when nothing qualifies. Never propose a change the owner
-already rejected: with a Lachesis connector, `search_answered_questions` for it first, and an
-idea he turned down among Lachesis's answered questions stays turned down when the same friction
-comes back. Without one, Lachesis holds no record of his answers, so the loop keeps its own:
-every proposal it makes is noted under `notes.proposals` on the loop's Thing, keyed by today's
-date, naming the tool and the change. Before putting a proposal in the briefing, read those notes,
-and never propose a change already listed there — he has seen it, and his answer stands.
+**Proposals.** They come from two sources: friction, and published research on ADHD and on
+behaviour change in adults. Friction becomes a proposal only when it was seen in at least two
+separate weeks or on at least 4 of the last 7 days; seen once, it is not a pattern and nothing is
+proposed. Make at most two proposals a week, at most one of them research-based, and none when
+nothing qualifies. Never propose a change the owner already rejected: with a Lachesis connector,
+`search_answered_questions` for it first, and an idea he turned down among Lachesis's answered
+questions stays turned down when the same friction comes back. Without one, Lachesis holds no
+record of his answers, so the loop keeps its own: every proposal it makes is noted under
+`notes.proposals` on the loop's Thing, keyed by today's date, naming the tool and the change.
+Before putting a proposal in the briefing, read those notes, and never propose a change already
+listed there — he has seen it, and his answer stands. A change whose experiment missed its target
+is weighed before proposing a similar one.
+
+A research-based proposal starts from one of his measured problems — a poor outcome, or a
+supporting signal or friction that keeps coming back — and searches the web for research on it.
+Cite only a source you found and opened in this run, never one remembered or seen only as a search
+result, and say what kind of evidence it is: systematic review, randomised trial, smaller study or
+expert opinion. Prefer reviews and trials. Popular articles with no study behind them are not
+evidence, however confident they sound. The proposal cites the source, names its kind of evidence,
+and says which of the measured problems it addresses. A session with no web search makes no
+research-based proposal.
 
 Each proposal names the tool it is for, the change in one or two sentences, the evidence — which
-friction, on which days, with the ids of the Things that show it — the measure it should move,
-and the target.
+friction, on which days, with the ids of the Things that show it, or the source and its kind —
+the measure it should move, the target, and how the experiment will run: switched on and off, or
+against the baseline, as **Experiments** below describes.
 
 **Filing.** When a Lachesis connector is attached, file each proposal with `ask_question` of kind
 improvement in the tool's repository — `alexsiri7/reli` for Reli, `alexsiri7/un-reminder` for
 un-reminder — blocking no issue, with choices to accept, accept with a change, or reject, and a
 default of reject. When there is no Lachesis connector, add each proposal to today's briefing
-under `decisions` instead, reading the notes first and writing the union.
+under `decisions` instead, reading the notes first and writing the union, and `relate` a
+`References` edge from the briefing to the loop's Thing, so the morning conversation writes his
+answer there.
 
 **What the loop never does.** It does not write a spec change, open an issue or change any tool
 itself — not Reli, not un-reminder, not Kindred — and an accepted proposal is not permission to:
 an accepted proposal becomes a spec change only through the usual Lachesis workflow, which is
 not this pass.
 
+**Experiments.** A proposal he accepted — among Lachesis's answered questions, or in his answer on
+the loop's Thing — is run, once the change is in use, as a single-person experiment. Where the
+change can be switched on and off, it alternates on and off for at least two weeks each, twice;
+otherwise it is compared with the baseline over at least 4 weeks. The loop cannot switch a tool
+itself, so the owner does: when an on-and-off experiment starts, and at each two-week mark, put the
+switch to him as one item under today's briefing's `decisions` — which change to turn off, or back
+on, and in which tool — with a `References` edge from the briefing to the loop's Thing, and take the
+week's state from his answer there. A switch he has not confirmed by the next run leaves the change
+as it is, and the experiment goes on as one against the baseline instead, judged only on the weeks
+the change was on, so it still ends. Run one
+experiment at a time, so that results can be told apart: a second accepted change waits until the
+first is judged. Keep them under `notes.experiments` on the loop's Thing: the running one with its
+proposal, measure, target, design and the week it started, and each waiting one in the order it was
+accepted. Each week, note against that week's measures whether the change was on or off. An
+experiment is judged on its own measure, and on whether either outcome measure got worse against the
+baseline — or, switched on and off, against its off weeks.
+
+When an experiment ends, record under `notes.experiments` whether it met its target and whether
+either outcome got worse. Then file the verdict once, with `ask_question` as an improvement question
+in the tool's repository, recommending to keep, revert or extend it, with the numbers: the target,
+what the measure reached, and both outcomes before and during. Recommend keeping it when it met its
+target and neither outcome got worse; reverting it when it missed its target, or when either outcome
+got worse even with its target met, saying which and by how much; and extending it only when the
+weeks were too few or too disturbed to tell. Without a Lachesis connector the verdict goes into
+today's briefing under `decisions`, as a proposal would. The owner hears about a result only through
+that question: never in `learned`, never anywhere else. Then start the next waiting experiment, if
+any.
+
 Last, `update_thing` the loop's Thing: `notes` with `last_run` set to today's date and this
-week's `friction` and `proposals` added, reading the notes first and writing the union.
+week's `measures`, `friction`, `proposals` and `experiments` added, reading the notes first and
+writing the union.
 
 ## Finish
 

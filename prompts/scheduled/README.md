@@ -36,10 +36,15 @@ that in the briefing rather than resolving nothing. The morning conversation car
 it reads today's calendar through the Calendar connector before presenting the briefing. It also
 takes the user's Kindred connector when they have one, and ends on a question about the previous
 day that it saves there as a Kindred entry; without it, that question is not asked. The learning
-pass reads only the journal and the graph, so it needs neither. A **Lachesis connector** on the
-learning pass is optional (#1934): with it, the weekly improvement loop files its proposals as
+pass needs neither Calendar nor Gmail. It does need **web search** enabled on its task (#1937):
+the weekly improvement loop searches published research for its research-based proposals, and
+without web search it makes none. A **Lachesis connector** on the learning pass is optional
+(#1934): with it, the improvement loop files its proposals and its experiments' verdicts as
 Lachesis improvement questions in the tool's repository; without it, they go into the briefing's
-`decisions`. An **un-reminder connector** on
+`decisions`. **un-reminder** and **Kindred connectors** on the learning pass are optional too
+(#1937): the loop measures habit days through the first and journal questions answered through
+the second, and records either as missing, not as zero, when its connector is absent. An
+**un-reminder connector** on
 the resolution pass is optional (#1926): with it, the pass keeps each habit's trigger counts in
 the graph; without it, the pass says nothing about habits.
 
@@ -54,8 +59,10 @@ In this order, each depending on what the one before it wrote:
    run with `journal_since`, filtered to `user` and `claude_interactive` so Claude's own unattended
    edits never count as user behaviour, and records what it finds as evidence-linked preferences.
    Appends `learned` and `conflicts` to the briefing. Once a week it also runs the improvement
-   loop, proposing at most two changes to the owner's tools from friction that keeps coming back;
-   it never changes a tool or a spec, or opens an issue, itself. Every write is `claude_scheduled`.
+   loop: it measures the week, and after a 2-week baseline proposes at most two changes to the
+   owner's tools, from friction that keeps coming back or from research, and runs the ones he
+   accepts as experiments, one at a time; it never changes a tool or a spec, or opens an issue,
+   itself. Every write is `claude_scheduled`.
 3. `morning-conversation.md` — waking hours. Reads the briefing, turns its decisions and
    unresolved items and a few of the `#New` captures nobody has talked through yet (#1518) into a
    queue of questions ordered by the `scheduling` preferences, archives the briefing, and asks the
@@ -69,7 +76,8 @@ In this order, each depending on what the one before it wrote:
 - One active Thing per task tagged `#ScheduledTask`, titled `Resolution pass`, `Learning pass` and
   `Morning conversation`. Each run ends by setting its `checkin_date` to tomorrow and `last_run`
   in its notes (the learning pass also keeps `journal_watermark`, the newest journal id it has
-  processed, and the morning conversation `question_queue`, the questions it has not yet asked).
+  processed, and the morning conversation `question_queue`, the questions it has not yet asked,
+  and `asked`, the questions it put to the user over the last 14 days, by date).
   A run that did not complete leaves the Thing due, so a missed run shows up to every
   pass that reads `find_things(tags=["#ScheduledTask"])` and in the web view's tree. It never
   appears in `due_for_checkin`, which leaves Reli's own records out (#1516). Never archive one — an
@@ -83,8 +91,9 @@ In this order, each depending on what the one before it wrote:
   days in its notes. A habit with no completion in 14 days that keeps firing is listed in the
   briefing's `unresolved`.
 - One `#ImprovementLoop` Thing, titled `Improvement loop`, never archived: the date the learning
-  pass last ran the improvement loop, the friction it saw each week and the proposals it made,
-  in its notes.
+  pass last ran the improvement loop, the measures and friction it recorded each week, the
+  proposals it made, and its experiments — the one running, those waiting and each verdict — in
+  its notes.
 - `#Observation` Things standing for the journal entries a preference cites, and the `#Preference`
   Things themselves, exactly as an interactive session records them.
 - On the captures the morning conversation filled in: a description, notes, a check-in date the
