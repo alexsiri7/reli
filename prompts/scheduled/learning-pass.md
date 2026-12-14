@@ -216,7 +216,8 @@ itself, so the owner does: when an on-and-off experiment starts, and at each two
 switch to him as one item under today's briefing's `decisions` — which change to turn off, or back
 on, and in which tool — with a `References` edge from the briefing to the loop's Thing, and take the
 week's state from his answer there. A switch he has not confirmed by the next run leaves the change
-as it is, and the experiment goes on as one against the baseline instead, so it still ends. Run one
+as it is, and the experiment goes on as one against the baseline instead, judged only on the weeks
+the change was on, so it still ends. Run one
 experiment at a time, so that results can be told apart: a second accepted change waits until the
 first is judged. Keep them under `notes.experiments` on the loop's Thing: the running one with its
 proposal, measure, target, design and the week it started, and each waiting one in the order it was
