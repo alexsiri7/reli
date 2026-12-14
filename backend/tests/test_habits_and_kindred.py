@@ -19,6 +19,7 @@ LISTED_ONCE = "once, with those counts"
 SILENT_WITHOUT_CONNECTOR = "say nothing about habits anywhere"
 READ_ONLY = "never change, pause or complete anything in un-reminder"
 COUNTS_REPLACED = "replacing the previous counts rather than added to them"
+OTHER_NOTES_KEPT = "every other key on them stays"
 
 HABIT_CHOICES = "keeping it, making its ask smaller, changing when it fires, or pausing it"
 COUNTS_IN_ONE_LINE = "the counts beyond one line"
@@ -54,6 +55,11 @@ def test_the_resolution_pass_reads_unreminder_read_only():
 def test_each_night_the_habit_counts_replace_the_previous_ones():
     """Requirement: a habit's 7- and 30-day counts are a rolling window, never an accumulation."""
     assert COUNTS_REPLACED in _text("resolution")
+
+
+def test_the_habit_counts_leave_the_rest_of_the_notes_in_place():
+    """Requirement: a later write-back to a habit's Thing survives the next night's counts."""
+    assert OTHER_NOTES_KEPT in _text("resolution")
 
 
 def test_an_ignored_habit_keeps_its_counts_and_is_listed_once_as_unresolved():

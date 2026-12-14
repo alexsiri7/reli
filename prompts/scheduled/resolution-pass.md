@@ -115,8 +115,9 @@ habit, tagged `#Habit` and titled with the habit's name; find them with
 `find_things(tags=["#Habit"])`, and create one with `create_thing` the first time a habit
 appears. Then `update_thing` its `notes` with the counts of completed, opened, later, dismissed
 and expired triggers for the last 7 and 30 days, counted afresh from tonight's read and replacing
-the previous counts rather than added to them, and the date of its last completion — read the
-notes first only to keep that date when tonight's read holds none. A habit Thing is a
+the previous counts rather than added to them, and the date of its last completion, keeping the
+one already there when tonight's read holds none. Read the notes first and write the union: every
+other key on them stays, because `update_thing` replaces the whole mapping. A habit Thing is a
 record, not a check-in: give it no `checkin_date` and never archive it.
 
 A habit going well is only its counts: it stays out of the briefing. A habit with no completion
