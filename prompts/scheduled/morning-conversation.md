@@ -71,8 +71,11 @@ their resolve step; say what you noticed rather than padding.
 
 Before you send anything, `update_thing` your `Morning conversation` Thing with
 `actor="claude_scheduled"`: `notes` with `question_queue` set to every question after the first —
-a markdown list, one line per question, the Thing's id and then the question — and `last_run` set
-to now (read the notes first and write the union), and `checkin_date` set to tomorrow's local date.
+a markdown list, one line per question, the Thing's id and then the question — the first
+question's line added under today's date in `asked`, dropping dates more than 14 days old, and
+`last_run` set to now (read the notes first and write the union), and `checkin_date` set to
+tomorrow's local date. `asked` is how the learning pass knows which questions were put to the user,
+and so how many of them they answered.
 The heartbeat is written here, not at the end, because the user may never reply and the run has
 still happened.
 
@@ -89,8 +92,8 @@ Decisions go to the individual Things, never back into the briefing.
 
 One question per turn, never a list. When the user answers, write the answer back to the Thing in
 the same turn, as the sections below describe. Then take the next question off the front of
-`question_queue`, write the shortened queue back the same way as before, and end your reply on that
-question.
+`question_queue`, write the shortened queue back the same way as before with that question's line
+added to today's `asked`, and end your reply on that question.
 
 A skip or a deflection — "not now", "pass", a change of subject — leaves that Thing exactly as it
 is, and the next question follows; the queue does not restart from the top. A skipped Thing is not

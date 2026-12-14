@@ -76,7 +76,8 @@ In this order, each depending on what the one before it wrote:
 - One active Thing per task tagged `#ScheduledTask`, titled `Resolution pass`, `Learning pass` and
   `Morning conversation`. Each run ends by setting its `checkin_date` to tomorrow and `last_run`
   in its notes (the learning pass also keeps `journal_watermark`, the newest journal id it has
-  processed, and the morning conversation `question_queue`, the questions it has not yet asked).
+  processed, and the morning conversation `question_queue`, the questions it has not yet asked,
+  and `asked`, the questions it put to the user over the last 14 days, by date).
   A run that did not complete leaves the Thing due, so a missed run shows up to every
   pass that reads `find_things(tags=["#ScheduledTask"])` and in the web view's tree. It never
   appears in `due_for_checkin`, which leaves Reli's own records out (#1516). Never archive one — an

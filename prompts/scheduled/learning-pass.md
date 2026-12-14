@@ -134,12 +134,14 @@ date. Two outcomes:
   through the un-reminder connector attached to this session.
 - Answer rate: the share of the questions put to him this week that he answered himself rather
   than skipping or leaving to a default, with the median time to answer. The morning
-  conversation's questions are the `decisions`, `conflicts` and `unresolved` items in the week's
-  archived briefings; one is answered when the journal shows a `claude_interactive` write to its
-  Thing, and its time runs from the briefing's archiving to that write. With a Lachesis
-  connector, the questions put to him there this week count too, a question left to a default
-  counting as unanswered. 15 answered of 20, with 5 left to their defaults, is an answer rate of
-  75%.
+  conversation's questions are the ones it actually asked: the lines under this week's dates in
+  `asked` on the `Morning conversation` Thing, each naming its Thing — a question left in its
+  queue was never put to him and does not count. One is answered when the journal shows a
+  `claude_interactive` write to its Thing that day, and its time runs from the write that added it
+  to `asked` (`get_thing_history` on the `Morning conversation` Thing) to that answer. With a
+  Lachesis connector, the questions put to him there this week count too, a question left to a
+  default counting as unanswered. 15 answered of 20, with 5 left to their defaults, is an answer
+  rate of 75%.
 
 Beside them, the supporting signals: captures still tagged `#New` after 7 days (`created_at` more
 than 7 days before today), briefing items carried forward on 3 or more mornings, `#Habit` Things
@@ -209,23 +211,29 @@ not this pass.
 **Experiments.** A proposal he accepted — among Lachesis's answered questions, or in his answer on
 the loop's Thing — is run, once the change is in use, as a single-person experiment. Where the
 change can be switched on and off, it alternates on and off for at least two weeks each, twice;
-otherwise it is compared with the baseline over at least 4 weeks. Run one experiment at a time, so
-that results can be told apart: a second accepted change waits until the first is judged. Keep
-them under `notes.experiments` on the loop's Thing: the running one with its proposal, measure,
-target, design and the week it started, and each waiting one in the order it was accepted. Each
-week, note against that week's measures whether the change was on or off. An experiment is judged
-on its own measure, and on whether either outcome measure got worse against the baseline — or,
-switched on and off, against its off weeks.
+otherwise it is compared with the baseline over at least 4 weeks. The loop cannot switch a tool
+itself, so the owner does: when an on-and-off experiment starts, and at each two-week mark, put the
+switch to him as one item under today's briefing's `decisions` — which change to turn off, or back
+on, and in which tool — with a `References` edge from the briefing to the loop's Thing, and take the
+week's state from his answer there. A switch he has not confirmed by the next run leaves the change
+as it is, and the experiment goes on as one against the baseline instead, so it still ends. Run one
+experiment at a time, so that results can be told apart: a second accepted change waits until the
+first is judged. Keep them under `notes.experiments` on the loop's Thing: the running one with its
+proposal, measure, target, design and the week it started, and each waiting one in the order it was
+accepted. Each week, note against that week's measures whether the change was on or off. An
+experiment is judged on its own measure, and on whether either outcome measure got worse against the
+baseline — or, switched on and off, against its off weeks.
 
 When an experiment ends, record under `notes.experiments` whether it met its target and whether
-either outcome got worse. Then file the verdict once, with `ask_question` as an improvement
-question in the tool's repository, recommending to keep, revert or extend it, with the numbers:
-the target, what the measure reached, and both outcomes before and during. Recommend keeping it
-when it met its target and neither outcome got worse; reverting it when either outcome got worse,
-even with its target met, saying which and by how much; and extending it only when the weeks were
-too few or too disturbed to tell. Without a Lachesis connector the verdict goes into today's
-briefing under `decisions`, as a proposal would. The owner hears about a result only through that
-question: never in `learned`, never anywhere else. Then start the next waiting experiment, if any.
+either outcome got worse. Then file the verdict once, with `ask_question` as an improvement question
+in the tool's repository, recommending to keep, revert or extend it, with the numbers: the target,
+what the measure reached, and both outcomes before and during. Recommend keeping it when it met its
+target and neither outcome got worse; reverting it when it missed its target, or when either outcome
+got worse even with its target met, saying which and by how much; and extending it only when the
+weeks were too few or too disturbed to tell. Without a Lachesis connector the verdict goes into
+today's briefing under `decisions`, as a proposal would. The owner hears about a result only through
+that question: never in `learned`, never anywhere else. Then start the next waiting experiment, if
+any.
 
 Last, `update_thing` the loop's Thing: `notes` with `last_run` set to today's date and this
 week's `measures`, `friction`, `proposals` and `experiments` added, reading the notes first and
