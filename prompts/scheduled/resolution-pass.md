@@ -32,8 +32,8 @@ the morning conversation says so first.
 
 ## Walk the due list
 
-`due_for_checkin()` is your list, most important first; it never holds a heartbeat or a briefing,
-which are Reli's own records. If `find_things(tags=["#Briefing"])` shows yesterday's still
+`due_for_checkin()` is your list, most important first; it never holds a heartbeat, a briefing or
+a habit, which are Reli's own records. If `find_things(tags=["#Briefing"])` shows yesterday's still
 active, nobody presented it: `archive_thing` it, and carry its `unresolved` items forward into
 tonight's briefing, noting that they were never presented.
 
@@ -102,6 +102,26 @@ A check-in you do settle is archived or re-dated with `actor="claude_scheduled"`
 recorded, so the journal shows what closed it; what you could not settle goes to `unresolved`, with
 what you looked at.
 
+## Habits
+
+This step needs an un-reminder connector attached to this session. If there is none, skip it and
+say nothing about habits anywhere — not in the briefing, not as a missing connector. Habits are
+optional, unlike Calendar and Gmail.
+
+When it is attached, read through it the habit triggers and their outcomes since this pass's
+`last_run`, read-only: never change, pause or complete anything in un-reminder. Keep one Thing
+per habit, tagged `#Habit` and titled with the habit's name; find them with
+`find_things(tags=["#Habit"])`, and create one with `create_thing` the first time a habit
+appears. Then `update_thing` its `notes` — read them first and write the union — with the counts
+of completed, opened, later, dismissed and expired triggers for the last 7 and 30 days, and the
+date of its last completion. A habit Thing is a record, not a check-in: give it no
+`checkin_date` and never archive it.
+
+A habit going well is only its counts: it stays out of the briefing. A habit with no completion
+in 14 days while its triggers keep firing goes under `unresolved` once, with those counts, its
+title and its id — once, even when yesterday's carried-forward items already name it. The
+morning conversation asks what to do about it.
+
 ## Write the briefing
 
 One Thing per morning, created with `create_thing`:
@@ -113,7 +133,7 @@ One Thing per morning, created with `create_thing`:
   presented stays due instead of vanishing.
 - `notes`, both markdown strings, both always present:
   - `unresolved` — one bullet per Thing you could not settle: its title, its id, what you looked
-    at, and what would settle it.
+    at, and what would settle it; and one per ignored habit, with its counts.
   - `decisions` — one bullet per Thing that needs the user to decide something, and any missed
     run from the heartbeat check, first.
 

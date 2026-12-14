@@ -8,8 +8,6 @@ one obvious place. The files wrap their lines and the literals do not, so the te
 with its whitespace collapsed.
 """
 
-import pytest
-
 from backend.mcp_server import get_scheduled_instructions
 
 HABIT_TAG = "#Habit"
@@ -35,14 +33,11 @@ NOT_COPIED = "copied into Reli"
 NOTHING_SAVED = "nothing is saved"
 NOT_ASKED_AGAIN = "asked again that day"
 
-RESOLUTION_PENDING = pytest.mark.xfail(strict=True, reason="#1926 implements spec change #1924")
-
 
 def _text(pass_name):
     return " ".join(get_scheduled_instructions(pass_name).split())
 
 
-@RESOLUTION_PENDING
 def test_an_ignored_habit_keeps_its_counts_and_is_listed_once_as_unresolved():
     """Scenario: A habit being ignored."""
     text = _text("resolution")
@@ -55,7 +50,6 @@ def test_an_ignored_habit_keeps_its_counts_and_is_listed_once_as_unresolved():
     assert LISTED_ONCE in text
 
 
-@RESOLUTION_PENDING
 def test_a_habit_going_well_has_its_counts_updated_and_stays_out_of_the_briefing():
     """Scenario: A habit going well."""
     text = _text("resolution")
