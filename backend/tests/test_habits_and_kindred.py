@@ -16,6 +16,8 @@ OUTCOMES = "completed, opened, later, dismissed and expired"
 WINDOWS = "last 7 and 30 days"
 IGNORED = "no completion in 14 days"
 LISTED_ONCE = "once, with those counts"
+SILENT_WITHOUT_CONNECTOR = "say nothing about habits anywhere"
+READ_ONLY = "never change, pause or complete anything in un-reminder"
 
 HABIT_CHOICES = "keeping it, making its ask smaller, changing when it fires, or pausing it"
 COUNTS_IN_ONE_LINE = "the counts beyond one line"
@@ -36,6 +38,16 @@ NOT_ASKED_AGAIN = "asked again that day"
 
 def _text(pass_name):
     return " ".join(get_scheduled_instructions(pass_name).split())
+
+
+def test_without_an_unreminder_connector_the_briefing_says_nothing_about_habits():
+    """Scenario: No un-reminder connector."""
+    assert SILENT_WITHOUT_CONNECTOR in _text("resolution")
+
+
+def test_the_resolution_pass_reads_unreminder_read_only():
+    """Requirement: The resolution pass reads un-reminder outcomes, read-only."""
+    assert READ_ONLY in _text("resolution")
 
 
 def test_an_ignored_habit_keeps_its_counts_and_is_listed_once_as_unresolved():
