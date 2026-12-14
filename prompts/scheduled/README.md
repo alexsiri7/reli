@@ -33,8 +33,10 @@ the user's **Calendar and Gmail connectors attached alongside Reli's** (#1487): 
 booked flight is settled by the session reading the confirmation itself, not by Reli. That
 attachment is a human setup step, and a resolution pass that finds the connectors missing records
 that in the briefing rather than resolving nothing. The morning conversation carries the same two:
-it reads today's calendar through the Calendar connector before presenting the briefing. The
-learning pass reads only the journal and the graph, so it needs neither.
+it reads today's calendar through the Calendar connector before presenting the briefing. It also
+takes the user's Kindred connector when they have one, and ends on a question about the previous
+day that it saves there as a Kindred entry; without it, that question is not asked. The learning
+pass reads only the journal and the graph, so it needs neither.
 
 ## The three passes
 
@@ -50,8 +52,10 @@ In this order, each depending on what the one before it wrote:
 3. `morning-conversation.md` — waking hours. Reads the briefing, turns its decisions and
    unresolved items and a few of the `#New` captures nobody has talked through yet (#1518) into a
    queue of questions ordered by the `scheduling` preferences, archives the briefing, and asks the
-   questions one per turn, writing every reply back as it goes (#1640). Its own bookkeeping is
-   `claude_scheduled`; every write that encodes something the user said is `claude_interactive`.
+   questions one per turn, writing every reply back as it goes (#1640). An ignored `#Habit` is
+   one of those questions, and with Kindred attached the last is how the previous day went
+   (#1927). Its own bookkeeping is `claude_scheduled`; every write that encodes something the user
+   said is `claude_interactive`.
 
 ## What they leave in the graph
 
@@ -72,6 +76,8 @@ In this order, each depending on what the one before it wrote:
 - On the captures the morning conversation filled in: a description, notes, a check-in date the
   user gave in place of the default, a `ChildOf` edge from the project they named, and no `#New`
   tag. A capture the user skipped keeps its `#New` and comes back another morning.
+- On an ignored habit's Thing, the user's choice in its notes; on a Thing the journal answer
+  mentioned, the Kindred entry's id in its notes and none of the entry's text.
 
 How the tasks are scheduled, how a missed run is noticed and what to do when one is: see the
 "Scheduled passes" section of the repository's `CLAUDE.md`.
