@@ -112,6 +112,53 @@ briefing, the resolution pass did not complete: create one with the shape it wou
 `title` `Briefing for YYYY-MM-DD`, tagged `#Briefing`, `checkin_date` that date, `unresolved`
 and `decisions` empty — and put the missed run first under `decisions`.
 
+## Improvement loop
+
+Once every 7 days, after everything above, run the improvement loop; on the other days skip the
+loop and go straight to Finish. `find_things(tags=["#ImprovementLoop"])`: one Thing, titled
+`Improvement loop`. If it is absent, create it with `create_thing`, tagged `#ImprovementLoop`,
+with the description "The improvement loop's last run and the friction it has seen, week by
+week." Read `notes.last_run`, a date: when it is fewer than 7 days before today, skip the loop.
+Never archive this Thing and never make it a child of anything — it is the loop's only memory of
+earlier weeks.
+
+The loop looks at how the owner's tools — Reli, un-reminder and Kindred — are working for him and
+proposes changes to them. It proposes; it never acts.
+
+**Friction.** Over the last 7 days, look for where the tools got in his way: items the archived
+briefings (`find_things(tags=["#Briefing"], active=null)`) carried forward morning after morning,
+a `#ScheduledTask` heartbeat left due by a missed run, a `#Habit` Thing whose triggers keep firing
+with no completion, captures still tagged `#New` a week on, and questions the morning conversation
+left unanswered in `question_queue`. Note each kind of friction with the days it was seen under
+`notes.friction` on the loop's Thing, keyed by today's date, so a later week can tell whether it
+came back.
+
+**Proposals.** Friction becomes a proposal only when it was seen in at least two separate weeks or
+on at least 4 of the last 7 days; seen once, it is not a pattern and nothing is proposed. Make at
+most two proposals a week, and none when nothing qualifies. Never propose a change the owner
+already rejected: with a Lachesis connector, `search_answered_questions` for it first, and an
+idea he turned down among Lachesis's answered questions stays turned down when the same friction
+comes back. Without one there is no record of his answers, so do not put a proposal in the
+briefing a second time.
+
+Each proposal names the tool it is for, the change in one or two sentences, the evidence — which
+friction, on which days, with the ids of the Things that show it — the measure it should move,
+and the target.
+
+**Filing.** When a Lachesis connector is attached, file each proposal with `ask_question` of kind
+improvement in the tool's repository — `alexsiri7/reli` for Reli, `alexsiri7/un-reminder` for
+un-reminder — blocking no issue, with choices to accept, accept with a change, or reject, and a
+default of reject. When there is no Lachesis connector, add each proposal to today's briefing
+under `decisions` instead, reading the notes first and writing the union.
+
+**What the loop never does.** It does not write a spec change, open an issue or change any tool
+itself — not Reli, not un-reminder, not Kindred — and an accepted proposal is not permission to:
+an accepted proposal becomes a spec change only through the usual Lachesis workflow, which is
+not this pass.
+
+Last, `update_thing` the loop's Thing: `notes` with `last_run` set to today's date and this
+week's `friction` added, reading the notes first and writing the union.
+
 ## Finish
 
 Update your own `Learning pass` Thing with `update_thing`: `notes` with `journal_watermark` set to
