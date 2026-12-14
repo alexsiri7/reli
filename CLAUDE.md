@@ -412,7 +412,8 @@ Creating documentation that claims success on an action you cannot perform is a 
   `project-planning` and `review`, registered in `mcp_server.py`, and `initial_instructions`,
   what `get_initial_instructions` returns: `capture` derived at call time plus a paragraph naming
   the three hats, never a second copy. Every prompt carries `DEFAULT_VOICE`, the
-  preference-capture convention and the check-in semantics, held as constants there so a test can
+  preference-capture convention, the check-in semantics and the question convention (#1919: ask
+  through the client's tappable-choice question tool), held as constants there so a test can
   prove it — the voice states how the assistant sounds and, in the same constant, that confidence
   of manner is never confidence of fact (#1492) — and names the two preference scopes it loads:
   the one for its mode and `voice` beside it, which is how the user moves the assistant off that

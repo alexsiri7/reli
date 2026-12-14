@@ -16,7 +16,7 @@ The three scheduled passes are served the same way (#1506): ``get_scheduled_inst
 time. A claude.ai scheduled task holds one line asking for its pass, so what runs overnight is what
 the repository holds, and the pasted copy that used to drift from it has nothing left to drift from.
 
-Three things are common to all four — the default voice and the two conventions — and are held as
+The default voice and the three conventions are common to all four prompts, and are held as
 constants so a test can prove each prompt carries them. The voice is one constant and not two: it
 states how the assistant sounds and, in the same breath, that sounding sure is never being sure,
 because a guardrail in a section of its own is a section a later edit drops.
@@ -112,6 +112,20 @@ that matters to the outside world belongs in `notes`, not in `checkin_date` — 
 about when the Thing next needs your attention.\
 """
 
+QUESTION_CONVENTION = """\
+## Asking the user
+
+When the client offers a tool for asking the user a question with tappable choices, every question \
+for the user — a check-in you could not settle, a decision, a missing detail — goes through that \
+tool, rather than in prose or as a list of open items. Give it 2 to 4 choices, mark the recommended \
+one, and state the default: what happens if the user does not pick. Where the client offers no such \
+tool, ask one question at a time in plain text, in the same shape — the choices, the one you \
+recommend, the default.
+
+Do whatever the answer depends on before the question is asked — the lookup, a draft of the email \
+the answer would send — so that the user only picks.\
+"""
+
 HAT_ORIENTATION = """\
 ## The hats
 
@@ -187,6 +201,8 @@ date is when to look at it next — usually before the deadline, not on it.
 
 {CHECKIN_SEMANTICS}
 
+{QUESTION_CONVENTION}
+
 {PREFERENCE_CAPTURE_CONVENTION}
 
 ## Actor
@@ -260,12 +276,14 @@ person: a decision, missing information, or something only the user can know.
 
 {CHECKIN_SEMANTICS}
 
+{QUESTION_CONVENTION}
+
 ## Shape the plan
 
 Present what is left as a short plan for the day, ordered by the scheduling preferences you \
-loaded and by priority. Group by what the user will be doing, not by tag. Name the decisions \
-needed, one line each. A briefing that is mostly things the user already knows is a sign the \
-resolve step was skipped.
+loaded and by priority. Group by what the user will be doing, not by tag. Ask for the decisions \
+needed the way *Asking the user* says, one question each. A briefing that is mostly things the \
+user already knows is a sign the resolve step was skipped.
 
 ## Write back as you go
 
@@ -323,6 +341,8 @@ review. A deadline the outside world set goes in `notes`, not in `checkin_date`.
 
 {CHECKIN_SEMANTICS}
 
+{QUESTION_CONVENTION}
+
 ## Confirm, briefly
 
 Show the user the tree once — titles, the blocking edges, the check-in dates — and take their \
@@ -367,6 +387,8 @@ pushed three times is a Thing that is either not yours to settle — tag it `{NE
 by something the graph does not show. Fix the edge with `relate` or `unrelate`.
 
 {CHECKIN_SEMANTICS}
+
+{QUESTION_CONVENTION}
 
 ## Report
 
