@@ -13,6 +13,7 @@ proposal.
 
 import pytest
 
+from backend.db_models import NEW_TAG
 from backend.mcp_server import get_scheduled_instructions
 
 LOOP_TAG = "#ImprovementLoop"
@@ -26,7 +27,6 @@ MEDIAN_TIME = "median time to answer"
 RECORDED_AS_MISSING = "recorded as missing"
 NOT_AS_ZERO = "not as zero"
 
-NEW_TAG = "#New"
 AFTER_SEVEN_DAYS = "after 7 days"
 
 TWO_WEEKS_FIRST = "at least 2 weeks"
