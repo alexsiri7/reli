@@ -78,7 +78,7 @@ The behaviour SHALL tell sessions to record a preference in the same turn it is 
 
 ### Requirement: Questions to the owner go through the client's question tool
 
-The behaviour and every mode prompt SHALL tell sessions that, when the client offers a tool for asking the owner a question with tappable choices, every question for the owner (an unresolved check-in, a decision, a missing detail) SHALL be asked through that tool rather than in prose or as a list of open items. Each question SHALL be answerable on the spot: it gives 2 to 4 choices, marks the recommended one, and states the default that applies if the owner does not answer. Any preparation the answer depends on (a lookup, a draft) SHALL be done before the question is asked, so that the owner only picks. Where the client offers no such tool, sessions SHALL ask one question at a time in plain text, in the same shape.
+The behaviour and every mode prompt SHALL tell sessions that, when the client offers a tool for asking the owner a question with tappable choices, every question for the owner (an unresolved check-in, a decision, a missing detail) SHALL be asked through that tool rather than in prose or as a list of open items, with 2 to 4 choices, one marked recommended, and the default stated. Where the client offers no such tool, sessions SHALL ask one question at a time in plain text, in the same shape.
 
 #### Scenario: An unresolved check-in in a client with a question tool
 - GIVEN a check-in the session could not settle from its connectors
@@ -87,15 +87,19 @@ The behaviour and every mode prompt SHALL tell sessions that, when the client of
 - THEN it asks through that tool, with 2 to 4 choices, one marked recommended, and the default stated
 - AND it does not list the check-in in prose as an open item
 
-#### Scenario: A question that needs a draft
-- GIVEN the answer to a question would lead to an email being sent
-- WHEN the session asks it
-- THEN the draft is already written before the question is asked
-
 #### Scenario: A client without a question tool
 - GIVEN a client that offers no tappable-choice question tool
 - WHEN the session has several questions for the owner
 - THEN it asks them one at a time in plain text, each with its choices and default
+
+### Requirement: A question is prepared before it is asked
+
+The behaviour and every mode prompt SHALL tell sessions that any preparation a question's answer depends on — a lookup, a draft — SHALL be done before the question is asked, so that the owner only picks.
+
+#### Scenario: A question that needs a draft
+- GIVEN the answer to a question would lead to an email being sent
+- WHEN the session asks it
+- THEN the draft is already written before the question is asked
 
 ### Requirement: A default voice, defined once
 
