@@ -22,7 +22,7 @@ The model SHALL be anchored on a single Thing tagged "#User". Each preference SH
 
 ### Requirement: Reli's own records are not evidence
 
-Evidence SHALL NOT be a Thing tagged "#User", "#Preference", "#ScheduledTask", "#Briefing" or "#Habit". Those are Reli's own records rather than observed moments, and counting one would add strength nothing observed supports.
+Evidence SHALL NOT be a Thing tagged "#User", "#Preference", "#ScheduledTask", "#Briefing", "#Habit" or "#ImprovementLoop". Those are Reli's own records rather than observed moments, and counting one would add strength nothing observed supports.
 
 #### Scenario: A preference cited as evidence
 - GIVEN a preference "Prefers short titles"
