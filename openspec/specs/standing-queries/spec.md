@@ -63,7 +63,7 @@ The system SHALL list Things matching every filter given — tags (any or all), 
 
 ### Requirement: Search by meaning
 
-The system SHALL return the Things whose title, description or notes match a free-text query by meaning as well as by words, most relevant first, bounded by a limit of at most 50, each with a relevance score and its tags. It SHALL search active Things by default and archived ones when asked, and SHALL accept the same tag filter as filtering. Reli's own records — the "#User" anchor, preferences, observations, heartbeats, briefings, habits and the improvement loop — SHALL be left out unless their tags are asked for. A Thing SHALL be searchable within a minute of being created or changed.
+The system SHALL return the Things whose title, description or notes match a free-text query by meaning as well as by words, most relevant first, bounded by a limit of at most 50, each with a relevance score and its tags. A Thing SHALL be searchable within a minute of being created or changed.
 
 #### Scenario: Different words, same idea
 - GIVEN a Thing tagged "#Idea" titled "Pet game where the creatures learn from you"
@@ -74,6 +74,10 @@ The system SHALL return the Things whose title, description or notes match a fre
 - GIVEN a Thing created 30 seconds ago
 - WHEN a search matches its title
 - THEN it is returned
+
+### Requirement: What a search by meaning covers
+
+A search by meaning SHALL search active Things by default and archived ones when asked, and SHALL accept the same tag filter as filtering. Reli's own records — the "#User" anchor, preferences, observations, heartbeats, briefings, habits and the improvement loop — SHALL be left out unless their tags are asked for.
 
 #### Scenario: Bookkeeping stays out
 - GIVEN a briefing that mentions "Lisbon"

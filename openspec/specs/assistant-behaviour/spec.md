@@ -36,7 +36,7 @@ Reli SHALL offer four prompts — capture, daily-planning, project-planning and 
 
 ### Requirement: Ideas are kept as they come up
 
-The behaviour SHALL tell sessions that, in any conversation with Reli attached, when the owner says an idea, an insight, an opinion he has formed, or a link or quote he wants to keep, the session SHALL save it in the same turn as a Thing tagged "#Idea", without asking first: the title in the owner's own words, the fuller thought in the description, the source as a url when there is one, and a ChildOf or RelatedTo edge to any project or person it belongs to. Before creating, it SHALL search for the same idea and update that Thing instead when one exists. It SHALL tell the owner in one line what it kept. Passing remarks, the session's own suggestions and facts the owner did not adopt SHALL NOT be kept as ideas.
+The behaviour SHALL tell sessions that, in any conversation with Reli attached, when the owner says an idea, an insight, an opinion he has formed, or a link or quote he wants to keep, the session SHALL save it in the same turn as a Thing tagged "#Idea", without asking first. It SHALL tell the owner in one line what it kept.
 
 #### Scenario: An idea in the middle of another topic
 - GIVEN the owner is planning a trip with Claude
@@ -44,11 +44,29 @@ The behaviour SHALL tell sessions that, in any conversation with Reli attached, 
 - THEN a Thing tagged "#Idea" holding that idea in his words exists by the end of the turn
 - AND the session says in one line that it kept it
 
+### Requirement: A kept idea holds the owner's words and its context
+
+The behaviour SHALL tell sessions that an "#Idea" Thing holds the title in the owner's own words, the fuller thought in the description, the source as a url when there is one, and a ChildOf or RelatedTo edge to any project or person it belongs to.
+
+#### Scenario: An idea from an article
+- GIVEN the owner shares a link to an article while planning a game project
+- WHEN he says the article gives him an idea for that game
+- THEN the "#Idea" Thing is titled in his words, with the link in its urls
+- AND a ChildOf or RelatedTo edge links it to the game project
+
+### Requirement: An idea already kept is updated, not repeated
+
+The behaviour SHALL tell sessions that, before creating an "#Idea" Thing, the session SHALL search for the same idea and update that Thing instead when one exists.
+
 #### Scenario: The same idea again
 - GIVEN an "#Idea" Thing about music-driven city moods
 - WHEN the owner raises the same idea a month later with a new angle
 - THEN that Thing is updated with the new angle
 - AND no second Thing is created
+
+### Requirement: Only the owner's ideas are kept
+
+The behaviour SHALL tell sessions that passing remarks, the session's own suggestions and facts the owner did not adopt SHALL NOT be kept as ideas.
 
 #### Scenario: Claude's own suggestion
 - GIVEN the session suggests an idea and the owner does not take it up
@@ -57,7 +75,7 @@ The behaviour SHALL tell sessions that, in any conversation with Reli attached, 
 
 ### Requirement: Related Things are resurfaced when they matter
 
-The behaviour SHALL tell sessions that, when a conversation turns to a new idea, a project, a decision or a person, the session SHALL search Reli by meaning for related Things, archived ones included, and, when one is clearly related and not already in the conversation, bring back at most two, each in one line with its date and why it seems related. When the owner agrees they are related, or uses them, the session SHALL link them with a RelatedTo edge carrying a sentence of context. A Thing already resurfaced in the conversation SHALL NOT be brought back again in it, and loosely related Things SHALL NOT be mentioned at all.
+The behaviour SHALL tell sessions that, when a conversation turns to a new idea, a project, a decision or a person, the session SHALL search Reli by meaning for related Things, archived ones included, and, when one is clearly related and not already in the conversation, bring back at most two, each in one line with its date and why it seems related. Loosely related Things SHALL NOT be mentioned at all.
 
 #### Scenario: An old idea meets a new one
 - GIVEN an "#Idea" from August about creatures that learn from the player
@@ -69,10 +87,23 @@ The behaviour SHALL tell sessions that, when a conversation turns to a new idea,
 - WHEN the session continues
 - THEN it mentions none of them
 
+### Requirement: A confirmed connection is linked
+
+The behaviour SHALL tell sessions that, when the owner agrees resurfaced Things are related, or uses them, the session SHALL link them with a RelatedTo edge carrying a sentence of context.
+
 #### Scenario: Owner confirms the link
 - GIVEN the session resurfaced a related idea
 - WHEN the owner says it fits
 - THEN a RelatedTo edge with a sentence of context links the two Things
+
+### Requirement: A Thing is resurfaced once per conversation
+
+The behaviour SHALL tell sessions that a Thing already resurfaced in the conversation SHALL NOT be brought back again in it.
+
+#### Scenario: The same topic comes up again
+- GIVEN the session resurfaced an August idea earlier in the conversation
+- WHEN the conversation turns again to something it relates to
+- THEN the session does not bring the August idea back
 
 ### Requirement: A check-in date is Claude's obligation
 
