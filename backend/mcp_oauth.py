@@ -56,7 +56,9 @@ from .oauth_state import (
     mcp_oauth_sessions,
     mcp_refresh_tokens,
     mcp_registered_clients,
+    remember_user,
     revoke_refresh_token_family,
+    user_identity,
 )
 
 logger = logging.getLogger(__name__)
@@ -576,15 +578,17 @@ class _ConsumedCode(NamedTuple):
 
 
 class _ConsumedRefreshToken(NamedTuple):
-    """A row :func:`consume_refresh_token` marked consumed, with the identity it held before."""
+    """A row :func:`consume_refresh_token` marked consumed, with the account it named before."""
 
     grant: _Grant
+    user_id: str
     family_id: str
     expires_at: datetime
 
     @classmethod
-    def of(cls, row: dict[str, Any]) -> _ConsumedRefreshToken:
-        return cls(_Grant.of(row), row["family_id"], row["expires_at"])
+    def of(cls, row: dict[str, Any], subject: str, email: str) -> _ConsumedRefreshToken:
+        grant = _Grant(subject, email, row["client_id"], row["scope"])
+        return cls(grant, row["user_id"], row["family_id"], row["expires_at"])
 
 
 def _authenticated_client(session: Session, client_id: str, client_secret: str) -> dict[str, Any]:
@@ -608,7 +612,13 @@ def _may_refresh(client: dict[str, Any]) -> bool:
 
 
 def _issue_tokens(
-    session: Session, grant: _Grant, family_id: str, expires_at: datetime, *, refreshable: bool
+    session: Session,
+    grant: _Grant,
+    family_id: str,
+    expires_at: datetime,
+    *,
+    refreshable: bool,
+    user_id: str | None = None,
 ) -> IssuedTokens:
     """An access token and, when *refreshable*, a fresh refresh token for *grant*.
 
@@ -622,7 +632,9 @@ def _issue_tokens(
     registration past its first hour, and the move is only ever later (``GREATEST``), so a second
     family never shortens it. The access token names *family_id* only when *refreshable*: a client
     that never gets a tracked family has nothing for :func:`auth.is_revoked` to check, so its token
-    rides out its hour on the ``jti`` list alone, same as before #1808.
+    rides out its hour on the ``jti`` list alone, same as before #1808. The refresh token names its
+    account by *user_id* into ``mcp_users``, never by its identity (#1825): a rotation carries the
+    consumed token's *user_id* forward, and a code exchange, which has none, records the account.
 
     Raises:
         _TokenError: ``invalid_grant`` when the account has left ``ALLOWED_EMAILS``.
@@ -642,11 +654,18 @@ def _issue_tokens(
     refresh_token = None
     if refreshable:
         refresh_token = secrets.token_urlsafe(32)
+        user_id = user_id or remember_user(session, grant.subject, grant.email)
         cleanup_and_store(
             session,
             mcp_refresh_tokens,
             refresh_token,
-            {**grant._asdict(), "family_id": family_id, "expires_at": expires_at},
+            {
+                "user_id": user_id,
+                "client_id": grant.client_id,
+                "scope": grant.scope,
+                "family_id": family_id,
+                "expires_at": expires_at,
+            },
         )
     extend_expiry(session, mcp_registered_clients, grant.client_id, expires_at)
     return IssuedTokens(access_token, refresh_token, grant.scope, auth.MCP_JWT_EXPIRY_SECONDS)
@@ -682,7 +701,9 @@ def _exchange_refresh_token(session: Session, refresh_token: str, client_id: str
 
     Nothing may commit between :func:`consume_refresh_token` and the replacement's
     :func:`cleanup_and_store` inside :func:`_issue_tokens`: the two commit together, which
-    is what lets a concurrent redeem of the same token revoke the replacement as well.
+    is what lets a concurrent redeem of the same token revoke the replacement as well. The
+    identity the replacement is minted for is read from ``mcp_users`` here, at refresh time
+    (#1825); a token naming an account that is gone revokes its family, as a refused one does.
     """
     if not refresh_token:
         raise _invalid_grant("refresh_token is required")
@@ -702,8 +723,24 @@ def _exchange_refresh_token(session: Session, refresh_token: str, client_id: str
         raise _invalid_grant(
             "Refresh token already used: every token from that sign-in is revoked, re-authorise the connector"
         )
-    consumed = _ConsumedRefreshToken.of(row)
-    return _issue_tokens(session, consumed.grant, consumed.family_id, consumed.expires_at, refreshable=True)
+    identity = user_identity(session, row["user_id"])
+    if identity is None:
+        revoked = revoke_refresh_token_family(session, row["family_id"])
+        logger.warning(
+            "MCP OAuth: refresh token for client %s names no account — revoked %d token(s) in its family",
+            client_id,
+            revoked,
+        )
+        raise _invalid_grant(_REFRESH_TOKEN_GONE)
+    consumed = _ConsumedRefreshToken.of(row, *identity)
+    return _issue_tokens(
+        session,
+        consumed.grant,
+        consumed.family_id,
+        consumed.expires_at,
+        refreshable=True,
+        user_id=consumed.user_id,
+    )
 
 
 def _exchange_authorization_code(

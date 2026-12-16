@@ -55,6 +55,12 @@ def test_no_confidence_column_exists_anywhere(session):
     assert _columns_named(session, "confidence") == []
 
 
+def test_only_mcp_users_and_the_short_lived_auth_codes_hold_a_google_identity(session):
+    """#1825: a refresh token names its account by reference and holds no email or subject."""
+    assert sorted(_columns_named(session, "email")) == ["mcp_auth_codes", "mcp_users"]
+    assert sorted(_columns_named(session, "subject")) == ["mcp_auth_codes", "mcp_users"]
+
+
 def test_the_graph_tables_and_the_oauth_state_tables_exist_and_no_legacy_table_does(session):
     tables = _tables(session)
     assert {"things", "relationships", "journal"} <= tables
@@ -63,6 +69,7 @@ def test_the_graph_tables_and_the_oauth_state_tables_exist_and_no_legacy_table_d
         "mcp_oauth_sessions",
         "mcp_auth_codes",
         "mcp_refresh_tokens",
+        "mcp_users",
         "web_oauth_sessions",
         "revoked_tokens",
     } <= tables
