@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Column, DateTime, Text, delete, func, update
+from sqlalchemy import Column, DateTime, Text, delete, func, text, update
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, Session, SQLModel, select
@@ -435,12 +435,20 @@ def refresh_family_is_live(session: Session, family_id: str) -> bool:
     return row is not None
 
 
+#: Serialises the orphan sweep with :func:`remember_user` until the transaction ends. Under READ
+#: COMMITTED a sweep blocked on the row a concurrent sign-in just upserted would, once that sign-in
+#: commits, still judge the row by its own older snapshot of ``mcp_refresh_tokens`` and delete the
+#: account the new token names.
+_LOCK_MCP_USERS = text("SELECT pg_advisory_xact_lock(hashtext('reli.mcp_users'))")
+
+
 def _forget_orphaned_users(session: Session) -> None:
     """Delete every ``mcp_users`` row no live refresh token names. Neither flushes nor commits.
 
     Never called inside a rotation: between its consume and its replacement no live token names the
     rotating account.
     """
+    session.execute(_LOCK_MCP_USERS)
     tokens = McpRefreshTokenRecord.__table__  # type: ignore[attr-defined]
     users = McpUserRecord.__table__  # type: ignore[attr-defined]
     named = select(tokens.c.refresh_token).where(
@@ -453,8 +461,11 @@ def remember_user(session: Session, subject: str, email: str) -> str:
     """The ``user_id`` of the account *subject*, created if new, its email updated to *email*.
 
     Does not commit: the row commits with the refresh token that names it, in
-    :func:`cleanup_and_store`, so a refused issuance leaves no account behind.
+    :func:`cleanup_and_store`, so a refused issuance leaves no account behind. Expired refresh
+    tokens are purged before the lock is taken: a revocation holding them while it waits for the
+    lock would otherwise deadlock with that later purge.
     """
+    _purge_expired(session, mcp_refresh_tokens)
     _forget_orphaned_users(session)
     statement = postgresql.insert(McpUserRecord).values(user_id=str(uuid.uuid4()), subject=subject, email=email)
     user_id = session.execute(

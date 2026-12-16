@@ -192,6 +192,40 @@ def test_revoking_a_family_forgets_an_account_no_live_token_names(session):
     assert user_identity(session, other) == ("other-sub", "other@example.com")
 
 
+def test_revoking_one_of_an_accounts_families_keeps_the_account_for_the_other(session):
+    owner = remember_user(session, "owner-sub", "owner@example.com")
+    cleanup_and_store(session, mcp_refresh_tokens, "token-1", _refresh_token("fam-1", user_id=owner))
+    assert remember_user(session, "owner-sub", "owner@example.com") == owner
+    cleanup_and_store(session, mcp_refresh_tokens, "token-2", _refresh_token("fam-2", user_id=owner))
+
+    revoke_refresh_token_family(session, "fam-1")
+
+    assert user_identity(session, owner) == ("owner-sub", "owner@example.com")
+
+
+def test_a_revocation_racing_a_new_sign_in_keeps_the_account_the_new_token_names(session):
+    """The sign-in upserts the account before the revocation's sweep reaches it, and commits while
+    the sweep waits: the sweep must judge the account with the new token in view."""
+    owner = remember_user(session, "owner-sub", "owner@example.com")
+    cleanup_and_store(session, mcp_refresh_tokens, "token-1", _refresh_token("fam-1", user_id=owner))
+
+    assert remember_user(session, "owner-sub", "owner@example.com") == owner
+
+    def revoke():
+        with Session(get_engine()) as own:
+            return revoke_refresh_token_family(own, "fam-1")
+
+    with ThreadPoolExecutor(1) as pool:
+        revoking = pool.submit(revoke)
+        deadline = datetime.now(UTC) + timedelta(seconds=30)
+        while not session.execute(text("SELECT count(*) FROM pg_locks WHERE NOT granted")).scalar_one():
+            assert datetime.now(UTC) < deadline, "the revocation never waited on the sign-in"
+        cleanup_and_store(session, mcp_refresh_tokens, "token-2", _refresh_token("fam-2", user_id=owner))
+        assert revoking.result(timeout=30) == 1
+
+    assert user_identity(session, owner) == ("owner-sub", "owner@example.com")
+
+
 def test_a_store_at_its_cap_refuses_rather_than_growing(session):
     tiny = Store(McpRegisteredClientRecord, max_entries=1)
     cleanup_and_store(session, tiny, "client-1", _client())
