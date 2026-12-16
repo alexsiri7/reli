@@ -1,8 +1,8 @@
-"""The five bounded stores behind the authorization server: what they keep, purge, consume, refuse or evict.
+"""The bounded stores behind the authorization server: what they keep, purge, consume, refuse or evict.
 
-The last two tests walk a fresh database through the ``v4_hashed_credential_keys`` and
-``v4_client_secret_digests`` revisions themselves, since ``migrated_db`` only ever runs them over
-empty tables.
+The last three tests walk a fresh database through the ``v4_hashed_credential_keys``,
+``v4_client_secret_digests`` and ``v4_refresh_token_users`` revisions themselves, since
+``migrated_db`` only ever runs them over empty tables.
 """
 
 import os
@@ -21,6 +21,7 @@ from backend.oauth_state import (
     McpAuthCodeRecord,
     McpRefreshTokenRecord,
     McpRegisteredClientRecord,
+    McpUserRecord,
     Store,
     StoreFullError,
     cleanup_and_get,
@@ -33,8 +34,10 @@ from backend.oauth_state import (
     mcp_oauth_sessions,
     mcp_refresh_tokens,
     mcp_registered_clients,
+    remember_user,
     revoke_refresh_token_family,
     revoked_tokens,
+    user_identity,
     web_oauth_sessions,
 )
 
@@ -69,8 +72,7 @@ def _auth_code(**overrides):
 
 def _refresh_token(family_id="fam-1", expires_in=timedelta(days=30), **overrides):
     return {
-        "subject": "google-sub",
-        "email": "owner@example.com",
+        "user_id": "user-1",
         "client_id": "client-1",
         "scope": "mcp",
         "family_id": family_id,
@@ -140,12 +142,12 @@ def test_consume_refresh_token_marks_the_row_and_answers_once(session):
     assert consumed is not None
     assert consumed["family_id"] == "fam-1"
     assert consumed["consumed_at"] is not None
-    assert (consumed["subject"], consumed["email"]) == ("google-sub", "owner@example.com")
+    assert consumed["user_id"] == "user-1"
     assert consume_refresh_token(session, "token-1") is None
     kept = cleanup_and_get(session, mcp_refresh_tokens, "token-1")
     assert kept is not None
     assert kept["consumed_at"] == consumed["consumed_at"]
-    assert (kept["subject"], kept["email"]) == (None, None)
+    assert kept["user_id"] is None
 
 
 def test_consume_refresh_token_ignores_an_expired_token(session):
@@ -165,6 +167,63 @@ def test_revoke_refresh_token_family_deletes_the_family_and_nothing_else(session
     assert cleanup_and_get(session, mcp_refresh_tokens, "token-1") is None
     assert cleanup_and_get(session, mcp_refresh_tokens, "token-2") is None
     assert cleanup_and_get(session, mcp_refresh_tokens, "token-3") is not None
+
+
+def test_remember_user_keeps_one_row_per_account_with_its_latest_email(session):
+    first = remember_user(session, "google-sub", "old@example.com")
+    cleanup_and_store(session, mcp_refresh_tokens, "token-1", _refresh_token(user_id=first))
+
+    second = remember_user(session, "google-sub", "new@example.com")
+
+    assert second == first
+    assert user_identity(session, first) == ("google-sub", "new@example.com")
+    assert len(session.exec(select(McpUserRecord)).all()) == 1
+
+
+def test_revoking_a_family_forgets_an_account_no_live_token_names(session):
+    owner = remember_user(session, "owner-sub", "owner@example.com")
+    cleanup_and_store(session, mcp_refresh_tokens, "token-1", _refresh_token("fam-1", user_id=owner))
+    other = remember_user(session, "other-sub", "other@example.com")
+    cleanup_and_store(session, mcp_refresh_tokens, "token-2", _refresh_token("fam-2", user_id=other))
+
+    revoke_refresh_token_family(session, "fam-1")
+
+    assert user_identity(session, owner) is None
+    assert user_identity(session, other) == ("other-sub", "other@example.com")
+
+
+def test_revoking_one_of_an_accounts_families_keeps_the_account_for_the_other(session):
+    owner = remember_user(session, "owner-sub", "owner@example.com")
+    cleanup_and_store(session, mcp_refresh_tokens, "token-1", _refresh_token("fam-1", user_id=owner))
+    assert remember_user(session, "owner-sub", "owner@example.com") == owner
+    cleanup_and_store(session, mcp_refresh_tokens, "token-2", _refresh_token("fam-2", user_id=owner))
+
+    revoke_refresh_token_family(session, "fam-1")
+
+    assert user_identity(session, owner) == ("owner-sub", "owner@example.com")
+
+
+def test_a_revocation_racing_a_new_sign_in_keeps_the_account_the_new_token_names(session):
+    """The sign-in upserts the account before the revocation's sweep reaches it, and commits while
+    the sweep waits: the sweep must judge the account with the new token in view."""
+    owner = remember_user(session, "owner-sub", "owner@example.com")
+    cleanup_and_store(session, mcp_refresh_tokens, "token-1", _refresh_token("fam-1", user_id=owner))
+
+    assert remember_user(session, "owner-sub", "owner@example.com") == owner
+
+    def revoke():
+        with Session(get_engine()) as own:
+            return revoke_refresh_token_family(own, "fam-1")
+
+    with ThreadPoolExecutor(1) as pool:
+        revoking = pool.submit(revoke)
+        deadline = datetime.now(UTC) + timedelta(seconds=30)
+        while not session.execute(text("SELECT count(*) FROM pg_locks WHERE NOT granted")).scalar_one():
+            assert datetime.now(UTC) < deadline, "the revocation never waited on the sign-in"
+        cleanup_and_store(session, mcp_refresh_tokens, "token-2", _refresh_token("fam-2", user_id=owner))
+        assert revoking.result(timeout=30) == 1
+
+    assert user_identity(session, owner) == ("owner-sub", "owner@example.com")
 
 
 def test_a_store_at_its_cap_refuses_rather_than_growing(session):
@@ -438,7 +497,52 @@ def test_the_client_secret_revision_hashes_secrets_and_scrubs_consumed_refresh_t
         assert client["client_secret"] == credential_digest("plain-secret")
         consumed = cleanup_and_get(session, mcp_refresh_tokens, "consumed-token")
         assert consumed is not None
-        assert (consumed["subject"], consumed["email"]) == (None, None)
+        assert consumed["user_id"] is None
         live = consume_refresh_token(session, "live-token")
         assert live is not None
-        assert (live["subject"], live["email"]) == ("google-sub", "owner@example.com")
+        assert user_identity(session, live["user_id"]) == ("google-sub", "owner@example.com")
+
+
+def test_the_refresh_token_users_revision_moves_each_live_identity_to_mcp_users(fresh_database):
+    """Every live token keeps working through the revision: it names one row per account, holding
+    the newest email, and a consumed token names nothing."""
+    repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    config = AlembicConfig(os.path.join(repo_root, "alembic.ini"))
+    alembic_command.upgrade(config, "v4_revoked_tokens")
+
+    with Session(get_engine()) as session:
+        _insert_refresh_token(session, credential_digest("older-token"), family_id="fam-1")
+        session.execute(
+            text(
+                "UPDATE mcp_refresh_tokens SET email = 'old@example.com', expires_at = now() + interval '1 day'"
+                " WHERE refresh_token = :token"
+            ),
+            {"token": credential_digest("older-token")},
+        )
+        _insert_refresh_token(session, credential_digest("live-token"), family_id="fam-2")
+        _insert_refresh_token(session, credential_digest("consumed-token"), family_id="fam-2")
+        session.execute(
+            text(
+                "UPDATE mcp_refresh_tokens SET consumed_at = now(), subject = NULL, email = NULL"
+                " WHERE refresh_token = :token"
+            ),
+            {"token": credential_digest("consumed-token")},
+        )
+        session.commit()
+
+    alembic_command.upgrade(config, "head")
+
+    with Session(get_engine()) as session:
+        users = session.exec(select(McpUserRecord)).all()
+        assert [(user.subject, user.email) for user in users] == [("google-sub", "owner@example.com")]
+        references = dict(
+            session.exec(select(McpRefreshTokenRecord.refresh_token, McpRefreshTokenRecord.user_id)).all()
+        )
+        assert references == {
+            credential_digest("older-token"): users[0].user_id,
+            credential_digest("live-token"): users[0].user_id,
+            credential_digest("consumed-token"): None,
+        }
+        live = consume_refresh_token(session, "live-token")
+        assert live is not None
+        assert user_identity(session, live["user_id"]) == ("google-sub", "owner@example.com")

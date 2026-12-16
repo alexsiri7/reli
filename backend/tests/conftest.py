@@ -135,6 +135,7 @@ def session(migrated_db: str) -> Generator[Session, None, None]:
         # ones: left in place, the store would start evicting earlier tests' registrations mid-suite.
         for table in (
             "mcp_refresh_tokens",
+            "mcp_users",
             "mcp_auth_codes",
             "mcp_oauth_sessions",
             "mcp_registered_clients",

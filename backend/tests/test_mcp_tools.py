@@ -1011,8 +1011,7 @@ def mcp_token(secret_key, session):
         mcp_refresh_tokens,
         "a-refresh-token",
         {
-            "subject": "1234567890",
-            "email": "owner@example.com",
+            "user_id": "user-1",
             "client_id": "connector",
             "scope": "",
             "family_id": family_id,

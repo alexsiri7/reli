@@ -149,10 +149,11 @@ claude.ai connector authorise against `/mcp` by signing in to Google rather than
 secret: the connector discovers `/.well-known/oauth-authorization-server`, registers
 itself at `/oauth/register`, is sent through Google by `/oauth/authorize`, lands on
 `/api/auth/google/callback` (`backend/auth.py`), and exchanges the code at `/oauth/token` for an
-`aud="mcp"` JWT that `/mcp` accepts. Identity is the Google account: there is no users table, the
-allowlisted email lives in the token, and the six tables in `backend/oauth_state.py` — four
-`mcp_*`, `web_oauth_sessions` and `revoked_tokens` — hold only flow state — none of it is a Thing,
-so none of it journals.
+`aud="mcp"` JWT that `/mcp` accepts. Identity is the Google account: the graph has no users table,
+the allowlisted email lives in the token, and of the seven tables in `backend/oauth_state.py` —
+five `mcp_*`, `web_oauth_sessions` and `revoked_tokens` — six hold only flow state and `mcp_users`
+holds the `subject` and `email` of each account a live refresh token names (#1825) — none of it is
+a Thing, so none of it journals.
 
 The web view (#1449) signs in through the same Google client and the same callback. The sign-in
 view calls `GET /api/auth/google` for the Google URL (a 501 names each missing setting, shown in
@@ -194,7 +195,10 @@ when reuse detection or the allowlist re-check deletes a family.
 `mcp_refresh_tokens` and `mcp_auth_codes` hold SHA-256 digests of the credentials, not the
 credentials (#1530), so a database read or a backup yields nothing redeemable, and `family_id` —
 never the token — is how a row is named. `mcp_registered_clients` holds the digest of each client
-secret, and a consumed refresh token keeps no email or subject (#1715). Rotating
+secret, and no refresh token keeps an email or subject: a live one names its account in
+`mcp_users` by `user_id` (#1825), and a consumed one names nothing (#1715). A family deleted by
+hand leaves its `mcp_users` row until the next sign-in or revocation forgets accounts no live
+token names. Rotating
 `SECRET_KEY` is the break-glass option for every live session at once, MCP and web; it does not by
 itself stop a refresh chain from minting a fresh JWT under the new key, which is why the allowlist
 re-check above is what actually ends a chain.
@@ -432,7 +436,7 @@ Creating documentation that claims success on an action you cannot perform is a 
 - Authorization server: `backend/mcp_oauth.py` — `/.well-known/*`, `/oauth/register`,
   `/oauth/authorize`, `/oauth/token`
 - OAuth flow state: `backend/oauth_state.py` — the four bounded `mcp_*` stores,
-  `web_oauth_sessions` and `revoked_tokens`; not graph state, not journalled
+  `web_oauth_sessions`, `revoked_tokens` and `mcp_users`; not graph state, not journalled
 - HTTP: `backend/main.py` serves `/healthz`, includes the auth, OAuth and `/api` routers in that
   order, mounts the MCP streamable-HTTP app at `/mcp`, and mounts the frontend bundle **last** — its
   catch-all answers every unmatched path, so anything mounted after it would be dead

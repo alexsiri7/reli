@@ -1,13 +1,17 @@
 """Flow state for the OAuth 2.1 authorization server in :mod:`backend.mcp_oauth` and the web view's sign-in.
 
-Six tables, each a bounded store of short-lived rows keyed by an opaque string: the clients that
+Six stores, each a bounded table of short-lived rows keyed by an opaque string: the clients that
 registered themselves, the MCP sign-ins in flight, the authorization codes waiting to be exchanged,
 the refresh tokens issued — consumed ones kept, without the account they were issued to, until they
 expire or the pool of consumed tokens forgets them, so a replay is recognised — the web view's
 sign-ins in flight, and the ``jti`` of every JWT logout revoked, kept until that JWT would have
-expired anyway. None of it is a Thing and nothing here touches the graph, so nothing here is
-journalled — the journal records mutations of Things and relationships, and these rows are the
-authorization server's bookkeeping (docs/auth-recovery.md §6.1).
+expired anyway. A seventh table, ``mcp_users``, is not a store: it holds the Google ``subject`` and
+``email`` of each account a live refresh token names by ``user_id`` (#1825), so no refresh token
+carries either. It is keyed by no credential and has no cap: only an account that passed
+``ALLOWED_EMAILS`` gets a row, and the next sign-in or family revocation forgets every account no
+live refresh token names. None of it is a Thing and nothing here touches the graph, so nothing
+here is journalled — the journal records mutations of Things and relationships, and these rows are
+the authorization server's bookkeeping (docs/auth-recovery.md §6.1).
 
 Every access purges expired rows first, so a store never holds anything past its ``expires_at``,
 and no store grows past its cap. At the cap the stores part ways: the three a caller without any
@@ -33,11 +37,13 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Column, DateTime, Text, delete, func, update
+from sqlalchemy import Column, DateTime, Text, delete, func, text, update
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, Session, SQLModel, select
 
@@ -116,6 +122,21 @@ class McpAuthCodeRecord(SQLModel, table=True):
     expires_at: datetime = _expires_at()
 
 
+class McpUserRecord(SQLModel, table=True):
+    """The identity a live refresh token names by ``user_id`` (#1825): one row per Google account.
+
+    Written at the code exchange, read at every rotation for the ``ALLOWED_EMAILS`` re-check and the
+    JWT's claims, and forgotten by the next sign-in or family revocation once no live refresh token
+    names it.
+    """
+
+    __tablename__ = "mcp_users"
+
+    user_id: str = _text(primary_key=True)
+    subject: str = Field(sa_column=Column(Text, nullable=False, unique=True))
+    email: str = _text()
+
+
 class McpRefreshTokenRecord(SQLModel, table=True):
     """A refresh token issued by ``POST /oauth/token``.
 
@@ -123,15 +144,15 @@ class McpRefreshTokenRecord(SQLModel, table=True):
     until the pool of consumed tokens forgets it, earliest-consumed first, so that presenting it
     again is recognised as a replay and revokes its family — every token rotated from the same
     authorization-code exchange, which all share ``family_id``. Keyed by the token's digest, not the
-    token. Consuming a token nulls ``subject`` and ``email`` (#1715): recognising a
-    replay needs neither, so a consumed row no longer says whose it was.
+    token. A live row names its account only by ``user_id`` into ``mcp_users`` (#1825), and consuming
+    it nulls ``user_id`` (#1715): recognising a replay needs no account, so a consumed row no longer
+    says whose it was.
     """
 
     __tablename__ = "mcp_refresh_tokens"
 
     refresh_token: str = _text(primary_key=True)
-    subject: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
-    email: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    user_id: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     client_id: str = _text()
     scope: str = _text()
     family_id: str = _text()
@@ -160,7 +181,7 @@ class WebOAuthSessionRecord(SQLModel, table=True):
 
 @dataclass(frozen=True)
 class Store:
-    """One of the six tables, with the most live rows it may hold and what happens at that cap.
+    """One of the six stores, with the most live rows it may hold and what happens at that cap.
 
     An evicting store deletes the row nearest its ``expires_at`` to make room; one that does not
     evict raises :class:`StoreFullError`. For the session stores every row gets the same TTL at
@@ -348,9 +369,9 @@ def consume_refresh_token(session: Session, refresh_token: str) -> dict[str, Any
 
     ``None`` when it is gone, expired, or already consumed — a replay, or a concurrent exchange
     that won. The row is kept (within the store's ``max_consumed`` pool), so :func:`cleanup_and_get`
-    still finds it with ``consumed_at`` set, but the same statement nulls its ``subject`` and
-    ``email``: the dict returned carries the identity the token was issued to, read from the row as
-    it stood before the update, and the stored row no longer does.
+    still finds it with ``consumed_at`` set, but the same statement nulls its ``user_id``: the dict
+    returned carries the ``user_id`` the token named, read from the row as it stood before the
+    update, and the stored row no longer does.
 
     This is the one store function that does not commit: the rotation commits together with its
     replacement in :func:`cleanup_and_store`, and nothing may commit in between. A concurrent
@@ -372,12 +393,8 @@ def consume_refresh_token(session: Session, refresh_token: str) -> dict[str, Any
                 table.c.consumed_at.is_(None),
                 table.c.expires_at > now,
             )
-            .values(consumed_at=now, subject=None, email=None)
-            .returning(
-                *(column for column in table.c if column.name not in ("subject", "email")),
-                before.c.subject,
-                before.c.email,
-            )
+            .values(consumed_at=now, user_id=None)
+            .returning(*(column for column in table.c if column.name != "user_id"), before.c.user_id)
         )
         .mappings()
         .one_or_none()
@@ -390,12 +407,14 @@ def revoke_refresh_token_family(session: Session, family_id: str) -> int:
     """Delete every refresh token descended from one sign-in, consumed or live; the count deleted.
 
     Deleting the rows also ends every access token minted under the family, on its next request,
-    through :func:`refresh_family_is_live` (#1808).
+    through :func:`refresh_family_is_live` (#1808), and forgets the family's account once no live
+    token names it.
     """
     table = McpRefreshTokenRecord.__table__  # type: ignore[attr-defined]
     revoked = session.execute(
         delete(McpRefreshTokenRecord).where(table.c.family_id == family_id).returning(table.c.refresh_token)
     ).all()
+    _forget_orphaned_users(session)
     session.commit()
     return len(revoked)
 
@@ -414,3 +433,55 @@ def refresh_family_is_live(session: Session, family_id: str) -> bool:
         .limit(1)
     ).first()
     return row is not None
+
+
+#: Serialises the orphan sweep with :func:`remember_user` until the transaction ends. Under READ
+#: COMMITTED a sweep blocked on the row a concurrent sign-in just upserted would, once that sign-in
+#: commits, still judge the row by its own older snapshot of ``mcp_refresh_tokens`` and delete the
+#: account the new token names.
+_LOCK_MCP_USERS = text("SELECT pg_advisory_xact_lock(hashtext('reli.mcp_users'))")
+
+
+def _forget_orphaned_users(session: Session) -> None:
+    """Delete every ``mcp_users`` row no live refresh token names. Neither flushes nor commits.
+
+    Never called inside a rotation: between its consume and its replacement no live token names the
+    rotating account.
+    """
+    session.execute(_LOCK_MCP_USERS)
+    tokens = McpRefreshTokenRecord.__table__  # type: ignore[attr-defined]
+    users = McpUserRecord.__table__  # type: ignore[attr-defined]
+    named = select(tokens.c.refresh_token).where(
+        tokens.c.user_id == users.c.user_id, tokens.c.expires_at > datetime.now(UTC)
+    )
+    session.execute(delete(McpUserRecord).where(~named.exists()))
+
+
+def remember_user(session: Session, subject: str, email: str) -> str:
+    """The ``user_id`` of the account *subject*, created if new, its email updated to *email*.
+
+    Does not commit: the row commits with the refresh token that names it, in
+    :func:`cleanup_and_store`, so a refused issuance leaves no account behind. Expired refresh
+    tokens are purged before the lock is taken: a revocation holding them while it waits for the
+    lock would otherwise deadlock with that later purge.
+    """
+    _purge_expired(session, mcp_refresh_tokens)
+    _forget_orphaned_users(session)
+    statement = postgresql.insert(McpUserRecord).values(user_id=str(uuid.uuid4()), subject=subject, email=email)
+    user_id = session.execute(
+        statement.on_conflict_do_update(index_elements=["subject"], set_={"email": statement.excluded.email}).returning(
+            statement.table.c.user_id
+        )
+    ).scalar_one()
+    return str(user_id)
+
+
+def user_identity(session: Session, user_id: str) -> tuple[str, str] | None:
+    """The ``(subject, email)`` *user_id* names, or ``None`` when no account has it.
+
+    Runs inside a rotation, between its consume and its replacement, so it neither purges nor
+    commits.
+    """
+    users = McpUserRecord.__table__  # type: ignore[attr-defined]
+    row = session.execute(select(users.c.subject, users.c.email).where(users.c.user_id == user_id)).first()
+    return None if row is None else (row.subject, row.email)

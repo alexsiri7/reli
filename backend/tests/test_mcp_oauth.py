@@ -24,7 +24,7 @@ import jwt
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlmodel import Session, select
 
 from backend import auth, google_login, mcp_oauth, web_view_auth
@@ -34,6 +34,7 @@ from backend.google_login import s256_challenge
 from backend.oauth_state import (
     McpRefreshTokenRecord,
     McpRegisteredClientRecord,
+    McpUserRecord,
     Store,
     cleanup_and_get,
     cleanup_and_store,
@@ -42,6 +43,7 @@ from backend.oauth_state import (
     mcp_oauth_sessions,
     mcp_refresh_tokens,
     mcp_registered_clients,
+    user_identity,
 )
 
 SECRET_KEY = "a-test-secret-key-that-is-forty-eight-chars-long"
@@ -670,8 +672,7 @@ def test_a_registration_is_not_promoted_when_no_token_could_be_stored_for_it(cli
         mcp_refresh_tokens,
         "someone-elses-token",
         {
-            "subject": "other",
-            "email": "owner@example.com",
+            "user_id": "other-user",
             "client_id": "other-client",
             "scope": "mcp",
             "family_id": "other-family",
@@ -1024,8 +1025,7 @@ def test_a_refresh_grant_is_refused_for_a_client_that_did_not_register_refresh_t
         mcp_refresh_tokens,
         "legacy-token",
         {
-            "subject": "1234567890",
-            "email": "owner@example.com",
+            "user_id": "legacy-user",
             "client_id": registered["client_id"],
             "scope": "mcp",
             "family_id": "legacy-family",
@@ -1230,8 +1230,8 @@ def test_a_refresh_token_family_starts_at_the_code_exchange_and_survives_rotatio
     assert consumed["family_id"] == live["family_id"]
     assert consumed["consumed_at"] is not None
     assert live["consumed_at"] is None
-    assert (consumed["subject"], consumed["email"]) == (None, None)
-    assert (live["subject"], live["email"]) == ("1234567890", "owner@example.com")
+    assert consumed["user_id"] is None
+    assert user_identity(session, live["user_id"]) == ("1234567890", "owner@example.com")
 
     other_code = _seed_code(session, registered["client_id"], "verifier", code="other-code")
     other = _token(client, code=other_code, client_id=registered["client_id"], code_verifier="verifier").json()
@@ -1372,6 +1372,38 @@ def test_refresh_exchange_refuses_a_de_allowlisted_email_and_revokes_the_family(
     assert response.status_code == 400
     assert response.json()["error"] == "invalid_grant"
     assert cleanup_and_get(session, mcp_refresh_tokens, issued["refresh_token"]) is None
+    assert session.exec(select(McpUserRecord)).all() == []
+
+
+def test_a_refresh_mints_from_the_identity_mcp_users_holds_at_refresh_time(client, session, monkeypatch):
+    """#1825: the refresh token holds no identity, so the account's current email is what the
+    allowlist re-check and the JWT see."""
+    registered = _register(client)
+    code = _seed_code(session, registered["client_id"], "verifier")
+    issued = _token(client, code=code, client_id=registered["client_id"], code_verifier="verifier").json()
+    session.execute(text("UPDATE mcp_users SET email = 'renamed@example.com'"))
+    session.commit()
+    monkeypatch.setattr(settings, "ALLOWED_EMAILS", "renamed@example.com")
+
+    response = _refresh(client, issued["refresh_token"], registered["client_id"])
+
+    assert response.status_code == 200, response.text
+    claims = auth.decode_jwt(response.json()["access_token"], audience="mcp")
+    assert (claims["sub"], claims["email"]) == ("1234567890", "renamed@example.com")
+
+
+def test_a_refresh_token_whose_account_is_gone_revokes_its_family(client, session):
+    registered = _register(client)
+    code = _seed_code(session, registered["client_id"], "verifier")
+    issued = _token(client, code=code, client_id=registered["client_id"], code_verifier="verifier").json()
+    session.execute(text("DELETE FROM mcp_users"))
+    session.commit()
+
+    response = _refresh(client, issued["refresh_token"], registered["client_id"])
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_grant"
+    assert session.exec(select(func.count()).select_from(McpRefreshTokenRecord)).one() == 0
 
 
 def test_refresh_exchange_with_allowed_emails_emptied_still_revokes_the_family(client, session, monkeypatch):

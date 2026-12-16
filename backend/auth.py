@@ -1,9 +1,10 @@
 """The JWTs Reli mints, the allowlist that decides who gets one, Google's callback, and the web session.
 
 Identity is the Google account: a token's ``sub`` is Google's ``sub`` and its ``email`` is the
-allowlisted address. There is no users table — v4 has one ``#User`` Thing and nothing to attach a
-second identity to — so the identity lives in the token and in the flow tables that carry it
-between the callback and ``POST /oauth/token``.
+allowlisted address. The graph has no users table — v4 has one ``#User`` Thing and nothing to
+attach a second identity to — so the identity lives in the token, in the authorization code that
+carries it between the callback and ``POST /oauth/token``, and in ``mcp_users``, which a live
+refresh token names by ``user_id`` (#1825).
 
 ``GET /api/auth/google/callback`` is the one address Google sends a browser back to, for the MCP
 flow of :mod:`backend.mcp_oauth` and for the web view's sign-in that starts at
