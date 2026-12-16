@@ -2,19 +2,19 @@
 
 ## Purpose
 
-Reli owns no model, so the PA behaviour — what to capture, what a check-in means, how to record a preference, how to sound — is text Reli serves to the Claude session. It lives once, in the repository, and reaches every session without the owner loading anything, so it cannot drift from the code that implements it.
+Reli owns no model, so the PA behaviour — what to capture, what a check-in means, how to record a preference, how to sound — is text Reli serves to the Claude session. It lives once, in the repository, and reaches every session without the owner loading anything, so it cannot drift from the code that implements it. Together, Reli and the Claude session also work as the owner's second brain: ideas are kept as they come up in any conversation, and related ones come back when they matter.
 
 ## Requirements
 
 ### Requirement: Every session can obtain the default behaviour
 
-A tool SHALL return Reli's default operating behaviour as text: what is worth a Thing, how to title and tag it, relating before creating, when to set a check-in date and what one means, how and when to record a preference, and which actor to write as. It SHALL take no arguments and read nothing from the graph. It SHALL also name the three mode prompts to load when a conversation turns to daily planning, project planning or review.
+A tool SHALL return Reli's default operating behaviour as text: what is worth a Thing, how to title and tag it, relating before creating, when to set a check-in date and what one means, how and when to record a preference, how to capture ideas and resurface connections, and which actor to write as. It SHALL take no arguments and read nothing from the graph. It SHALL also name the three mode prompts to load when a conversation turns to daily planning, project planning or review.
 
 #### Scenario: An ordinary conversation
 - GIVEN a claude.ai conversation with Reli attached and no prompt selected
 - WHEN the session starts
 - THEN it is told by the server to fetch the default behaviour
-- AND the text it receives covers capture, check-ins, preferences and actors, and names the three mode prompts
+- AND the text it receives covers capture, ideas, resurfacing, check-ins, preferences and actors, and names the three mode prompts
 
 ### Requirement: Sessions are told to fetch the default behaviour first
 
@@ -33,6 +33,46 @@ Reli SHALL offer four prompts — capture, daily-planning, project-planning and 
 - GIVEN a change to the capture prompt's text in the repository
 - WHEN the default behaviour is next fetched
 - THEN it contains the changed text with no other edit
+
+### Requirement: Ideas are kept as they come up
+
+The behaviour SHALL tell sessions that, in any conversation with Reli attached, when the owner says an idea, an insight, an opinion he has formed, or a link or quote he wants to keep, the session SHALL save it in the same turn as a Thing tagged "#Idea", without asking first: the title in the owner's own words, the fuller thought in the description, the source as a url when there is one, and a ChildOf or RelatedTo edge to any project or person it belongs to. Before creating, it SHALL search for the same idea and update that Thing instead when one exists. It SHALL tell the owner in one line what it kept. Passing remarks, the session's own suggestions and facts the owner did not adopt SHALL NOT be kept as ideas.
+
+#### Scenario: An idea in the middle of another topic
+- GIVEN the owner is planning a trip with Claude
+- WHEN he says "a game where the city's mood changes with the music you play could be fun"
+- THEN a Thing tagged "#Idea" holding that idea in his words exists by the end of the turn
+- AND the session says in one line that it kept it
+
+#### Scenario: The same idea again
+- GIVEN an "#Idea" Thing about music-driven city moods
+- WHEN the owner raises the same idea a month later with a new angle
+- THEN that Thing is updated with the new angle
+- AND no second Thing is created
+
+#### Scenario: Claude's own suggestion
+- GIVEN the session suggests an idea and the owner does not take it up
+- WHEN the turn ends
+- THEN no "#Idea" Thing is created for it
+
+### Requirement: Related Things are resurfaced when they matter
+
+The behaviour SHALL tell sessions that, when a conversation turns to a new idea, a project, a decision or a person, the session SHALL search Reli by meaning for related Things, archived ones included, and, when one is clearly related and not already in the conversation, bring back at most two, each in one line with its date and why it seems related. When the owner agrees they are related, or uses them, the session SHALL link them with a RelatedTo edge carrying a sentence of context. A Thing already resurfaced in the conversation SHALL NOT be brought back again in it, and loosely related Things SHALL NOT be mentioned at all.
+
+#### Scenario: An old idea meets a new one
+- GIVEN an "#Idea" from August about creatures that learn from the player
+- WHEN the owner starts talking about AI dialogue for a new game
+- THEN the session mentions the August idea in one line, with its date and why it seems related
+
+#### Scenario: Nothing clearly related
+- GIVEN the search returns only loosely related Things
+- WHEN the session continues
+- THEN it mentions none of them
+
+#### Scenario: Owner confirms the link
+- GIVEN the session resurfaced a related idea
+- WHEN the owner says it fits
+- THEN a RelatedTo edge with a sentence of context links the two Things
 
 ### Requirement: A check-in date is Claude's obligation
 

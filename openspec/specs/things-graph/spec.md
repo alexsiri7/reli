@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Everything worth remembering about the owner's life is a Thing, and the meaning of a Thing lives in its tags and its typed relationships rather than in a type column. The graph is the memory a Claude session starts from, so it must be shaped for querying and must never lose anything.
+Everything worth remembering about the owner's life is a Thing — tasks and obligations, but also ideas, notes, links and insights — and the meaning of a Thing lives in its tags and its typed relationships rather than in a type column. The graph is the memory a Claude session starts from, so it must be shaped for querying and must never lose anything.
 
 ## Requirements
 
@@ -99,7 +99,7 @@ Updating a Thing SHALL replace each field given with the value given and leave e
 
 ### Requirement: A capture is dated and marked for discussion
 
-A Thing created without a check-in date SHALL be given tomorrow's date in Europe/London; a date passed explicitly SHALL be kept. A newly created Thing SHALL be tagged "#New", meaning not yet talked through with the owner. Reli's own records — the "#User" anchor, preferences, observations, heartbeats, briefings, habits and the improvement loop — SHALL receive neither the default date nor the "#New" mark. After the one-off backfill, no active Thing of the owner's SHALL be without a check-in date.
+A Thing created without a check-in date SHALL be given tomorrow's date in Europe/London; a date passed explicitly SHALL be kept. A newly created Thing SHALL be tagged "#New", meaning not yet talked through with the owner. Reli's own records — the "#User" anchor, preferences, observations, heartbeats, briefings, habits and the improvement loop — and Things tagged "#Idea" SHALL receive neither the default date nor the "#New" mark, since an idea is kept, not followed up. After the one-off backfill, no active Thing of the owner's other than an idea SHALL be without a check-in date.
 
 #### Scenario: Bare capture on the go
 - GIVEN it is Monday in Europe/London
@@ -111,3 +111,8 @@ A Thing created without a check-in date SHALL be given tomorrow's date in Europe
 - GIVEN a session recording a preference
 - WHEN the preference Thing is created
 - THEN it has no default check-in date and no "#New" tag
+
+#### Scenario: An idea
+- GIVEN a session capturing an idea
+- WHEN it creates a Thing tagged "#Idea" with no check-in date
+- THEN the Thing has no check-in date and no "#New" tag
