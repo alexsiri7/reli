@@ -114,6 +114,16 @@ def test_an_internal_record_is_still_found_by_its_tag(session, tag):
     assert [thing.title for thing in find_things(session, tags=[tag])] == ["heartbeat"]
 
 
+# --- Ideas -----------------------------------------------------------------
+
+
+def test_an_idea_keeps_the_date_it_was_given(session):
+    thing = _thing(session, "idea", tags=[IDEA_TAG], checkin_date=TODAY)
+
+    assert thing.checkin_date == TODAY
+    assert thing.tags == [IDEA_TAG]
+
+
 # --- One definition --------------------------------------------------------
 
 
