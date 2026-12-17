@@ -148,8 +148,13 @@ INTERNAL_TAGS = (
     IMPROVEMENT_LOOP_TAG,
 )
 
+#: An idea the owner wants kept (#1946). Like Reli's own records it gets neither a default check-in
+#: date nor ``NEW_TAG``, since an idea is kept, not followed up; unlike them it is the owner's, so
+#: it stays out of ``INTERNAL_TAGS`` and every read that tuple filters.
+IDEA_TAG = "#Idea"
+
 #: Not yet talked through (#1516). ``service.create_thing`` applies it to every capture outside
-#: ``INTERNAL_TAGS``; the morning conversation removes it once the Thing has been discussed, and
+#: ``INTERNAL_TAGS`` that is not an idea; the morning conversation removes it once the Thing has been discussed, and
 #: nothing else does. A check-in date alone cannot tell "never asked" from "check this is still true".
 NEW_TAG = "#New"
 

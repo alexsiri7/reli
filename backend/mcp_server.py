@@ -181,8 +181,8 @@ def create_thing(
 
     A capture is tagged #New — not yet talked through — and, when no checkin_date is given, dated
     tomorrow (Europe/London) so it comes up in the morning rather than never. Reli's own records —
-    the user model, the heartbeats, the briefings, the habits and the improvement loop — get
-    neither.
+    the user model, the heartbeats, the briefings, the habits and the improvement loop — and
+    Things tagged #Idea get neither; an idea keeps a checkin_date it is given.
 
     Bounds: title up to 500 characters, description up to 100000, notes and urls each up to
     100000 bytes of JSON, at most 100 tags of up to 100 characters each. A write over a bound is

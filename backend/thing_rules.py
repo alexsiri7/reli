@@ -15,6 +15,7 @@ from datetime import UTC, date, datetime, timedelta
 from urllib.parse import urlsplit
 
 from .db_models import (
+    IDEA_TAG,
     INTERNAL_TAGS,
     NEW_TAG,
     OBSERVATION_TAG,
@@ -128,6 +129,12 @@ def is_internal(tags: Iterable[str]) -> bool:
     return any(tag in INTERNAL_TAGS for tag in tags)
 
 
+def is_followed_up(tags: Iterable[str]) -> bool:
+    """Whether a Thing with *tags* is asked about again: neither one of Reli's own records nor an idea."""
+    tags = list(tags)
+    return not is_internal(tags) and IDEA_TAG not in tags
+
+
 def default_checkin_date(now: datetime) -> date:
     """Tomorrow as the owner would say it — the next ``OWNER_TIMEZONE`` day, not the next UTC day."""
     return now.astimezone(OWNER_TIMEZONE).date() + timedelta(days=1)
@@ -142,13 +149,13 @@ def capture_defaults(
 ) -> tuple[list[str], date | None]:
     """The tags and check-in date a new Thing is created with.
 
-    A capture is what the owner has not yet been asked about: unless *tags* is internal, it is
-    tagged ``NEW_TAG``, and a missing *checkin_date* becomes :func:`default_checkin_date` so it
-    comes up in the morning rather than never. A date given explicitly is kept as given, and
-    Reli's own records get neither the tag nor the date.
+    A capture is what the owner has not yet been asked about: if *tags* are :func:`is_followed_up`,
+    it is tagged ``NEW_TAG``, and a missing *checkin_date* becomes :func:`default_checkin_date` so
+    it comes up in the morning rather than never. A date given explicitly is kept as given, and
+    Reli's own records and ideas get neither the tag nor the date.
     """
     tags = list(tags) if tags is not None else []
-    if is_internal(tags):
+    if not is_followed_up(tags):
         return tags, checkin_date
     return _marked_new(tags), checkin_date if checkin_date is not None else default_checkin_date(now)
 

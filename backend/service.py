@@ -49,7 +49,7 @@ from .thing_rules import (
     check_rejection_kept,
     check_text,
     check_thing_fields,
-    is_internal,
+    is_followed_up,
 )
 
 __all__ = [
@@ -344,11 +344,11 @@ def backfill_checkin_dates(session: Session, *, now: datetime) -> int:
     """Date every active capture that has none, as #1516's default would have, and return the count.
 
     The one-off backfill for #1517: a Thing captured before the default existed has no check-in
-    date and so never surfaces. Each such Thing outside ``INTERNAL_TAGS`` gets a date, spread
+    date and so never surfaces. Each such Thing that :func:`is_followed_up` gets a date, spread
     ``BACKFILL_PER_DAY`` to a day from tomorrow in ``OWNER_TIMEZONE``, oldest capture first, so the
     backlog does not all fall due on one morning; one with no description is a bare capture that
-    was never filled in, so it is marked ``NEW_TAG`` as well. Archived Things, Reli's own records
-    and anything already dated are left alone, which is what makes a second run touch nothing.
+    was never filled in, so it is marked ``NEW_TAG`` as well. Archived Things, Reli's own records,
+    ideas and anything already dated are left alone, which is what makes a second run touch nothing.
 
     Every write is journalled as an ``update`` by ``Actor.CLAUDE_SCHEDULED``: a bulk pass
     attributed to ``user`` would read, to the learning pass, as the owner having touched every
@@ -362,7 +362,7 @@ def backfill_checkin_dates(session: Session, *, now: datetime) -> int:
         .where(col(ThingRecord.active).is_(True), col(ThingRecord.checkin_date).is_(None))
         .order_by(col(ThingRecord.created_at).asc(), col(ThingRecord.id).asc())
     ).all()
-    captures = [thing for thing in undated if not is_internal(thing.tags)]
+    captures = [thing for thing in undated if is_followed_up(thing.tags)]
 
     for position, thing in enumerate(captures):
         before = _snapshot(thing)
