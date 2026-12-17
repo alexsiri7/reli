@@ -117,19 +117,44 @@ NEW_THING_LITERALS = (
     f"`tags` set to the Thing's tags minus `{NEW_TAG}`, reading them first",
     "keeps the mark and comes back another morning",
 )
-# #1640: the push ends on one question and the rest are asked a turn at a time. Pinned clause by
+# #1640: the push asks one question and the rest are asked a turn at a time. Pinned clause by
 # clause because each guards a distinct failure — a list nobody answers, a queue lost between
 # turns or mornings, a skip that restarts the questions, a heartbeat left due by a user who never
 # replied.
 QUESTION_QUEUE_LITERALS = (
-    "A question buried in a list is not a question.",
-    "exactly one direct question, the first in the queue, as the last thing in the",
+    "Only then ask the first question in the queue",
     "`question_queue` set to every question after the first",
     "The heartbeat is written here, not at the end",
     "One question per turn, never a list.",
     "the queue does not restart from the top",
     "Then one closing line, and no recap.",
     "carried over, not listed again",
+)
+# #1955: every question goes through the question tool, which a session must not conclude is missing
+# from an empty tool search, and plain text is only the fallback. The kinds are pinned one by one
+# because a kind left out is a question that drifts back into prose.
+QUESTION_TOOL = "`AskUserQuestion`"
+QUESTION_TOOL_LITERALS = (
+    QUESTION_TOOL,
+    "Look for it first among the tools you already have",
+    "an empty tool search does not mean it is missing",
+    "Every question this morning goes through it",
+    "one question per call",
+    "still type an answer of their own",
+    "Plain text is only the fallback for a client with no such tool",
+    "each question stands on its own",
+    "the bookkeeping is done before you ask",
+    "the tool returns with no answer because nobody is there, the run ends",
+    "A skip the user chose is not that: the next question follows",
+)
+QUESTION_KINDS = (
+    "the push's first question",
+    "each later one from `question_queue`",
+    "conflict",
+    "an unresolved item",
+    f"a `{NEW_TAG}` capture",
+    "a habit",
+    "the journal question",
 )
 MORNING_LITERALS = (
     f'get_user_model(scope="{prompts.SCHEDULING_SCOPE}")',
@@ -146,6 +171,7 @@ MORNING_LITERALS = (
     VOICE_PRECEDENCE,
     *NEW_THING_LITERALS,
     *QUESTION_QUEUE_LITERALS,
+    *QUESTION_TOOL_LITERALS,
 )
 SCOPE_ARGUMENT = re.compile(r'scope="([a-z]+)"')
 # The whole scope vocabulary, and the part of it this pass may record under: the prompts that
@@ -208,11 +234,23 @@ def test_the_resolution_pass_carries_the_checkin_semantics_verbatim():
     assert prompts.CHECKIN_SEMANTICS in _text(RESOLUTION)
 
 
-def test_the_morning_conversation_carries_both_conventions_verbatim():
+def test_the_morning_conversation_carries_its_conventions_verbatim():
     text = _text(MORNING)
 
     assert prompts.PREFERENCE_CAPTURE_CONVENTION in text
     assert prompts.CHECKIN_SEMANTICS in text
+    assert prompts.QUESTION_CONVENTION in text
+
+
+def test_every_kind_of_morning_question_goes_through_the_question_tool():
+    """#1955: the list the rule names is what reaches each kind, so a kind dropped from it is a
+    question the session may ask in prose again."""
+    text = _unwrapped(MORNING)
+    rule = text[text.index("Every question this morning goes through it") :]
+    rule = rule[: rule.index("Plain text is only the fallback")]
+
+    for kind in QUESTION_KINDS:
+        assert kind in rule
 
 
 def test_the_morning_conversation_loads_its_scopes_in_the_words_the_prompts_use():
@@ -263,13 +301,16 @@ def test_the_morning_conversation_presents_and_writes_back(literal):
     assert literal in _text(MORNING)
 
 
-def test_the_push_persists_the_heartbeat_before_sending_and_archives_after():
+def test_the_push_writes_its_bookkeeping_before_the_first_question():
+    """#1955: the question tool may wait for an answer that never comes, so the heartbeat, the
+    context and the archived briefing all come before it."""
     text = _text(MORNING)
     heartbeat_write = text.index("The heartbeat is written here, not at the end")
-    push_send = text.index("exactly one direct question, the first in the queue, as the last thing in the")
-    archive = text.index("as soon as the push is out and before the user replies")
+    context = text.index("Then the push itself: one or two lines of context")
+    archive = text.index("as soon as the context is out and before the first question is asked")
+    first_question = text.index("Only then ask the first question in the queue")
 
-    assert heartbeat_write < push_send < archive
+    assert heartbeat_write < context < archive < first_question
 
 
 @pytest.mark.parametrize("name", FILES)
