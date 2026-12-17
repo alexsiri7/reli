@@ -2,10 +2,10 @@
 
 Issue #1517, requirement 024. #1516 made ``create_thing`` date a capture tomorrow and mark it
 ``#New``; this is the one-off pass that brings the Things captured before then under the same rule,
-so no active Thing of the owner's is left without a check-in date. The rule itself lives in
+so no active Thing of the owner's other than an idea is left without a check-in date. The rule itself lives in
 ``backend.service.backfill_checkin_dates``: dates are spread a few to a day from tomorrow, oldest
 capture first, a Thing with no description is marked ``#New`` as well, and archived Things, Reli's
-own records (``INTERNAL_TAGS``) and anything already dated are not touched — which is also why
+own records (``INTERNAL_TAGS``), ideas and anything already dated are not touched — which is also why
 running it again changes nothing. Additive: no DDL, and no row is removed.
 
 Every row this migration writes is journalled with actor ``claude_scheduled``. The learning pass

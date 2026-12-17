@@ -16,10 +16,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import text
 
-from backend.db_models import BRIEFING_TAG
+from backend.db_models import BRIEFING_TAG, IDEA_TAG
 from backend.mcp_server import create_thing, get_initial_instructions, reli_mcp, stale
 
-IDEA_TAG = "#Idea"
 SEARCH_TOOL = "search_things"
 
 SAME_TURN = "in the same turn"
@@ -44,7 +43,6 @@ SENTENCE_OF_CONTEXT = "a sentence of context"
 
 IDEAS_PENDING = pytest.mark.xfail(strict=True, reason="#1950 implements spec change #1946")
 SEARCH_PENDING = pytest.mark.xfail(strict=True, reason="#1948 implements spec change #1946")
-CAPTURE_PENDING = pytest.mark.xfail(strict=True, reason="#1949 implements spec change #1946")
 
 
 def _text():
@@ -206,7 +204,6 @@ def test_a_briefing_is_left_out_of_an_untagged_search(tools):
 # --- things-graph: A capture is dated and marked for discussion ------------
 
 
-@CAPTURE_PENDING
 def test_an_idea_gets_neither_the_default_date_nor_the_new_mark(tools):
     """Scenario: An idea."""
     idea = create_thing(actor="claude_interactive", title="music-driven city moods", tags=[IDEA_TAG])

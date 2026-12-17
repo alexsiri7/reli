@@ -14,6 +14,7 @@ import pytest
 from backend.db_models import (
     BRIEFING_TAG,
     HABIT_TAG,
+    IDEA_TAG,
     IMPROVEMENT_LOOP_TAG,
     INTERNAL_TAGS,
     NEW_TAG,
@@ -129,7 +130,7 @@ def test_the_internal_tags_are_the_seven_the_requirements_name():
     assert len(INTERNAL_TAGS) == len(set(INTERNAL_TAGS))
 
 
-@pytest.mark.parametrize("tag", [*INTERNAL_TAGS, NEW_TAG])
+@pytest.mark.parametrize("tag", [*INTERNAL_TAGS, NEW_TAG, IDEA_TAG])
 def test_each_tag_literal_is_written_once_in_the_backend(tag):
     """Another internal tag must be a one-line change to ``INTERNAL_TAGS``.
 

@@ -16,7 +16,7 @@ from alembic.config import Config as AlembicConfig
 from sqlalchemy import text
 from sqlmodel import Session
 
-from backend.db_models import INTERNAL_TAGS, NEW_TAG, Actor, Operation, ThingRecord
+from backend.db_models import IDEA_TAG, INTERNAL_TAGS, NEW_TAG, Actor, Operation, ThingRecord
 from backend.service import BACKFILL_PER_DAY, backfill_checkin_dates, create_thing
 
 NOW = datetime(2026, 9, 20, 12, 0, tzinfo=UTC)
@@ -128,6 +128,19 @@ def test_an_internal_thing_is_untouched(session, tag):
     thing = _reload(session, internal)
     assert thing.checkin_date is None
     assert thing.tags == [tag]
+    assert _entries_since(session, count_before) == []
+
+
+def test_an_idea_is_untouched(session):
+    """An idea is kept, not followed up, so it is the one active Thing of the owner's left undated."""
+    idea = _legacy_thing(session, "music-driven city moods", tags=[IDEA_TAG, "#Music"])
+    count_before = _journal_count(session)
+
+    assert backfill_checkin_dates(session, now=NOW) == 0
+
+    thing = _reload(session, idea)
+    assert thing.checkin_date is None
+    assert thing.tags == [IDEA_TAG, "#Music"]
     assert _entries_since(session, count_before) == []
 
 
