@@ -313,6 +313,17 @@ def test_the_push_writes_its_bookkeeping_before_the_first_question():
     assert heartbeat_write < context < archive < first_question
 
 
+def test_each_reply_is_written_back_before_the_next_question():
+    """#1955: the same wait applies to every later question, so the answer and the shortened queue
+    are written before it is asked."""
+    text = _unwrapped(MORNING)
+    answer_write = text.index("write the answer back to the Thing in the same turn")
+    queue_write = text.index("write the shortened queue back the same way as before")
+    next_question = text.index("and only then ask it")
+
+    assert answer_write < queue_write < next_question
+
+
 @pytest.mark.parametrize("name", FILES)
 def test_every_task_maintains_its_heartbeat(name):
     text = _text(name)
