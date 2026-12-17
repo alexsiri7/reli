@@ -23,7 +23,7 @@ Non-negotiables from `docs/vision.md`. They hold even when a bead description or
   `get_initial_instructions` tool (#1466), because claude.ai applies an MCP prompt only when the
   user picks one. A Claude Project, system prompt or scheduled-task prompt calls the tool rather
   than restating the rules in its own words — a restatement is a copy that drifts with nothing to
-  catch it. The scheduled prompts under `prompts/scheduled/` carry the default voice and the two
+  catch it. The scheduled prompts under `prompts/scheduled/` carry the default voice and the
   conventions pasted verbatim, which is not a restatement:
   `backend/tests/test_scheduled_prompts.py` fails when they diverge.
 - The same rule reaches the scheduled tasks through `get_scheduled_instructions` (#1506): a

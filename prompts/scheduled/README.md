@@ -66,7 +66,9 @@ In this order, each depending on what the one before it wrote:
 3. `morning-conversation.md` — waking hours. Reads the briefing, turns its decisions and
    unresolved items and a few of the `#New` captures nobody has talked through yet (#1518) into a
    queue of questions ordered by the `scheduling` preferences, archives the briefing, and asks the
-   questions one per turn, writing every reply back as it goes (#1640). An ignored `#Habit` is
+   questions one per turn, writing every reply back as it goes (#1640). Each question goes through
+   the client's question tool, `AskUserQuestion` in claude.ai, after the bookkeeping it would wait
+   on, and one left unanswered ends the run (#1955). An ignored `#Habit` is
    one of those questions, and with Kindred attached the last is how the previous day went
    (#1927). Its own bookkeeping is `claude_scheduled`; every write that encodes something the user
    said is `claude_interactive`.
