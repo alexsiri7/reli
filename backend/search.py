@@ -73,7 +73,7 @@ def search_text(thing: ThingRecord) -> str:
 
 
 def _sent(search: str) -> str:
-    return search[: embeddings.MAX_INPUT_CHARS]
+    return search.encode()[: embeddings.MAX_INPUT_BYTES].decode(errors="ignore")
 
 
 def _digest(sent: str) -> str:
@@ -112,14 +112,11 @@ def _vectors(
         else:
             pending.append((thing.id, digest, sent))
 
-    sents = [_sent(query), *(sent for _, _, sent in pending)]
-    query_vector: list[float] = []
     try:
-        for start in range(0, len(sents), embeddings.BATCH_SIZE):
-            got = embeddings.embed(sents[start : start + embeddings.BATCH_SIZE])
-            if start == 0:
-                query_vector, *got = got
-            batch = pending[max(start - 1, 0) : start + embeddings.BATCH_SIZE - 1]
+        [query_vector] = embeddings.embed([_sent(query)])
+        for start in range(0, len(pending), embeddings.BATCH_SIZE):
+            batch = pending[start : start + embeddings.BATCH_SIZE]
+            got = embeddings.embed([sent for _, _, sent in batch])
             _store(session, batch, got)
             vectors.update(zip((thing_id for thing_id, _, _ in batch), got, strict=True))
     except embeddings.EmbeddingUnavailable:
@@ -129,8 +126,6 @@ def _vectors(
 
 
 def _store(session: Session, batch: Sequence[tuple[uuid.UUID, str, str]], vectors: Sequence[list[float]]) -> None:
-    if not batch:
-        return
     now = datetime.now(UTC)
     session.connection().execute(
         _STORE,

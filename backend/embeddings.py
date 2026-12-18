@@ -23,12 +23,14 @@ EMBEDDINGS_URL = "https://router.requesty.ai/v1/embeddings"
 # provider prefix Requesty now requires, and a leftover value must not be able to override this.
 EMBEDDING_MODEL = "openai/text-embedding-3-small"
 
-# How many texts go in one request.
-BATCH_SIZE = 100
+# text-embedding-3-small accepts at most 8191 tokens per text. Every token is at least one UTF-8
+# byte, so 8000 bytes stays under that in any script; a character bound would not, since emoji and
+# many scripts cost several tokens a character.
+MAX_INPUT_BYTES = 8_000
 
-# text-embedding-3-small accepts at most 8191 tokens; 8000 characters stays under that even at one
-# token per character.
-MAX_INPUT_CHARS = 8_000
+# How many texts go in one request: a request may carry at most 300,000 tokens in all, and 32 texts
+# at the byte bound stay under that.
+BATCH_SIZE = 32
 
 _TIMEOUT_SECONDS = 10.0
 

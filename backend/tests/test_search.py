@@ -50,7 +50,7 @@ def test_existing_things_are_embedded_in_batches_once(tools, fake_embedder, monk
 
     search_things(query="Lisbon")
 
-    assert [len(batch) for batch in fake_embedder.calls] == [2, 2]
+    assert [len(batch) for batch in fake_embedder.calls] == [1, 2, 1]
     assert sorted(_sent(fake_embedder)[1:]) == ["Lisbon flat", "Lisbon tiles", "Lisbon trip"]
 
     fake_embedder.calls.clear()
@@ -58,6 +58,39 @@ def test_existing_things_are_embedded_in_batches_once(tools, fake_embedder, monk
 
     assert fake_embedder.calls == [["Lisbon"]]
     assert found["by_meaning"] is True
+
+
+def test_a_failure_part_way_keeps_the_batches_already_embedded(tools, fake_embedder, monkeypatch):
+    monkeypatch.setattr(embeddings, "BATCH_SIZE", 2)
+    titles = {"Lisbon trip", "Lisbon flat", "Lisbon tiles"}
+    for title in titles:
+        create_thing(actor="claude_interactive", title=title)
+
+    def down_after_the_first_batch(texts):
+        if len(fake_embedder.calls) == 2:
+            raise embeddings.EmbeddingUnavailable("down")
+        return fake_embedder(texts)
+
+    monkeypatch.setattr(embeddings, "embed", down_after_the_first_batch)
+    assert search_things(query="Lisbon")["by_meaning"] is False
+    first_batch = set(fake_embedder.calls[1])
+
+    monkeypatch.setattr(embeddings, "embed", fake_embedder)
+    fake_embedder.calls.clear()
+    found = search_things(query="Lisbon")
+
+    assert found["by_meaning"] is True
+    assert fake_embedder.calls[0] == ["Lisbon"]
+    assert set(_sent(fake_embedder)[1:]) == titles - first_batch
+
+
+def test_a_long_text_is_cut_to_what_the_model_accepts_in_any_script(tools, fake_embedder):
+    create_thing(actor="claude_interactive", title="Lisbon trip", description="😀" * 5_000)
+    create_thing(actor="claude_interactive", title="서울 여행", description="여행 계획 " * 3_000)
+
+    assert search_things(query="Lisbon")["by_meaning"] is True
+    # 8191 tokens is the model's limit, and no token is shorter than a byte.
+    assert all(len(text.encode()) <= 8191 for text in _sent(fake_embedder))
 
 
 def test_saving_never_calls_the_embedding_service(tools, fake_embedder):
