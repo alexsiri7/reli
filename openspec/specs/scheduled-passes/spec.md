@@ -190,7 +190,12 @@ When the briefing lists an ignored habit, the morning conversation SHALL ask abo
 
 ### Requirement: The morning asks one journal question and saves it to Kindred
 
-When a Kindred connector is attached, the morning conversation SHALL end with one question about how the previous day went, answerable with a tap or a line. If the owner skips it, nothing SHALL be saved and it SHALL not be asked again that day.
+When a Kindred connector is attached, the morning conversation SHALL end with one open question about how the previous day went, grounded in what the session already knows and varied from one morning to the next. It SHALL NOT offer a mood scale, and MAY ask one follow-up. If the owner skips it, nothing SHALL be saved and it SHALL not be asked again that day.
+
+#### Scenario: Grounded in yesterday
+- GIVEN yesterday's calendar held a dentist appointment
+- WHEN the morning asks the journal question
+- THEN it asks how the dentist went, not to pick a mood such as Good, Okay or Rough
 
 #### Scenario: Skipped
 - GIVEN the owner skips the journal question

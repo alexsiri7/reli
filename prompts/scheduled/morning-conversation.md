@@ -143,16 +143,25 @@ line to switch it off in un-reminder, or change it there, themselves.
 ## The journal question
 
 When a Kindred connector is attached to this session, the conversation ends with one question
-about how the previous day went, answerable with a tap or a line — a few one-word choices, with
-room for a sentence of their own. It is the last question of the morning, after the queue. If the
+about how the previous day went. It is the last question of the morning, after the queue. If the
 user skips it, nothing is saved, and it is not asked again that day.
 
-An answer becomes one Kindred entry for the previous day, saved with Kindred's `save_entry`, in the
-user's own words: adding nothing they did not say, no tidying into a summary, no inferred mood.
-When the answer mentions a Thing — "the gym session felt good" mentions the home gym — link the
-Kindred entry's id in that Thing's `notes`, with `actor="claude_interactive"`, reading them first
-and writing the union. Only the entry's id: Kindred entries stay in Kindred, and their text is
-never copied into Reli.
+Make it specific and open: ground it in something you already know from this session — yesterday's
+calendar, the Things touched yesterday, what the user said earlier this morning, or the shape of
+the week, a holiday or a deadline. "You had the dentist yesterday. How did it go?" or "You're
+halfway through your holiday week. What's been the best part so far?" Never a mood scale: the
+choices in the question tool are angles to answer from or ways into the day, not moods — never
+Good, Okay, Rough — and an answer in the user's own words is the expected path. Vary the angle from
+one morning to the next, so it never settles into a ritual prompt.
+
+When the answer invites it, one follow-up question is allowed, and then no more.
+
+The answer, with the follow-up's if there was one, becomes one Kindred entry for the previous
+day, saved with Kindred's `save_entry`, in the user's own words: adding nothing they did not say,
+no tidying into a summary, no inferred mood. When the answer mentions a Thing — "the gym session
+felt good" mentions the home gym — link the Kindred entry's id in that Thing's `notes`, with
+`actor="claude_interactive"`, reading them first and writing the union. Only the entry's id:
+Kindred entries stay in Kindred, and their text is never copied into Reli.
 
 ## Fill in what was captured on the go
 
