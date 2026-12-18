@@ -11,6 +11,7 @@ import uuid
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
+from backend import embeddings
 from backend.db_models import BRIEFING_TAG
 from backend.mcp_server import archive_thing, create_thing, reli_mcp, search_things, update_thing
 
@@ -40,6 +41,23 @@ def test_a_thing_is_embedded_once_and_again_only_when_its_text_changes(tools, fa
 
     assert _sent(fake_embedder) == ["Porto", "Porto trip"]
     assert _titles(found) == ["Porto trip"]
+
+
+def test_existing_things_are_embedded_in_batches_once(tools, fake_embedder, monkeypatch):
+    monkeypatch.setattr(embeddings, "BATCH_SIZE", 2)
+    for title in ("Lisbon trip", "Lisbon flat", "Lisbon tiles"):
+        create_thing(actor="claude_interactive", title=title)
+
+    search_things(query="Lisbon")
+
+    assert [len(batch) for batch in fake_embedder.calls] == [2, 2]
+    assert sorted(_sent(fake_embedder)[1:]) == ["Lisbon flat", "Lisbon tiles", "Lisbon trip"]
+
+    fake_embedder.calls.clear()
+    found = search_things(query="Lisbon")
+
+    assert fake_embedder.calls == [["Lisbon"]]
+    assert found["by_meaning"] is True
 
 
 def test_saving_never_calls_the_embedding_service(tools, fake_embedder):
