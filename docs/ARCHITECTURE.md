@@ -6,7 +6,8 @@ document does not restate it.
 ## 1. Overview
 
 Reli is a deterministic data service: storage, indexed queries and an append-only journal, with no
-model inside it. Every judgement happens in Claude, reached over MCP. One FastAPI container serves
+model inside it but the embedding call search by meaning makes (§4). Every judgement happens in
+Claude, reached over MCP. One FastAPI container serves
 three surfaces (`backend/main.py`):
 
 ```
@@ -81,7 +82,8 @@ Every public function writes its row and its journal entry in one transaction:
 
 - `due_for_checkin` — active Things whose `checkin_date` has arrived, most important first, less
   Reli's own records (the `INTERNAL_TAGS` in `backend/db_models.py`, #1516).
-- `stale` — active Things untouched since a given moment, longest untouched first.
+- `stale` — active Things untouched since a given moment, longest untouched first, less ideas
+  (`#Idea`), which are kept rather than followed up (#1946).
 - `blocked` — Things whose `Blocks` target is still active.
 - `needs_input` — active Things tagged `#NeedsInput`, most important first, capped with a total so
   a decision cannot silently fall off the list.
@@ -90,10 +92,21 @@ Every public function writes its row and its journal entry in one transaction:
 - `tree_level` — one level of the `ChildOf` tree with a live child count per row, for the web view.
 - `relationships_for`, `things_by_id` — the edges on a Thing and a batch of Things by id.
 - `find_things` — Things matching every filter given: tags, active, check-in window, priority
-  range. A filter, not a search: there is no text matching anywhere in Reli.
+  range. A filter, not a search; text goes to search by meaning, below.
+- `search_scope` — the Things a search by meaning covers: active by default, the same tag filter,
+  and without one, less Reli's own records.
 - `history` — the newest N journal entries for one entity, with the total so a capped answer cannot
   pass for a whole one.
 - `user_model`, `evidence_for` — the preferences and the evidence behind each (§5).
+
+Search by meaning (#1948) is the one search, in `backend/search.py`. It scores each Thing in
+`search_scope` by the cosine of its embedding and the query's, and by the share of the query's
+english lexemes (Postgres full-text) its title, description and notes hold. A Thing is embedded by
+the first search that covers it and again only when that text changes; the vectors are kept in
+`search_embeddings`, search bookkeeping that is not graph state and is not journalled. Saving never
+reaches the embedding service. `backend/embeddings.py` is the only module that reaches a model —
+`text-embedding-3-small` through Requesty, vectors only — and when it is unavailable, or
+`REQUESTY_API_KEY` is unset, the search answers by words and says so with `by_meaning` false.
 
 ## 5. The user model
 
@@ -115,7 +128,7 @@ and the read path so the two cannot drift. Rationale: [vision.md §5](vision.md#
 
 ## 6. MCP surface
 
-`backend/mcp_server.py` is the only way into the graph: twenty-one tools, four prompts and two
+`backend/mcp_server.py` is the only way into the graph: twenty-two tools, four prompts and two
 resources, each a thin wrapper over `service`, `queries` or `prompts`. Every writing tool
 takes a required `actor` (`claude_interactive` or `claude_scheduled`); there is no hard delete;
 the endpoint sits behind a JWT from the OAuth 2.1 authorization server in
@@ -125,7 +138,9 @@ the endpoint sits behind a JWT from the OAuth 2.1 authorization server in
 
 Reli reaches Google to sign a user in and for nothing else. `backend/google_login.py` is the only
 module that reads the Google credential (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) and the only
-one that reaches Google at all; nothing it handles is persisted anywhere.
+one that reaches Google at all; nothing it handles is persisted anywhere. The one other outside
+service Reli calls is the embedding service search by meaning uses (§4), which receives the text of
+the Things a search covers and returns vectors; it reads no outside data.
 
 #1488 deleted the Calendar and Gmail readers that used to live here. A session connected to `/mcp`
 already carries its own connectors, so a check-in is settled by that session looking at the user's

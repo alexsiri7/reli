@@ -14,7 +14,7 @@ If you discover a bug, improvement, or issue outside your bead's scope:
 
 Non-negotiables from `docs/vision.md`. They hold even when a bead description or an existing code path suggests otherwise.
 
-- No LLM call originates inside the Reli service. If a task seems to need one, that is a design error — send mail to mayor rather than adding an LLM dependency.
+- No LLM call originates inside the Reli service. If a task seems to need one, that is a design error — send mail to mayor rather than adding an LLM dependency. The one exception is the embedding call search by meaning makes (#1948): `backend/embeddings.py` sends the title, description and notes of the Things a search covers, and the query, to `text-embedding-3-small` through Requesty and gets vectors back. No text generation, no ranking by a chat model, no other model call.
 - `parent_id` does not exist. Hierarchy is a `ChildOf` relationship.
 - Every mutation writes a journal entry. A code path that changes a Thing without journalling is a bug.
 - No derived state without evidence links. No confidence floats.
@@ -37,7 +37,8 @@ Non-negotiables from `docs/vision.md`. They hold even when a bead description or
   reader and the consent script: a check-in is settled by the claude.ai session looking through the
   connectors attached to it and writing what it concluded into the graph. Reli reaches Google to
   sign a user in and for nothing else. Re-adding a data integration inside the service is a design
-  error — send mail to mayor.
+  error — send mail to mayor. The embedding service is the one outside service Reli calls with
+  graph text, for search only (#1948); it reads no outside data.
 - **This repository is public.** No real user data is ever committed to it. This covers, and is not limited to: graph exports or database dumps; statistics derived from real data, including tag frequencies and counts; recorded Gmail or Calendar fixtures; briefing Things; preference Things and their evidence; and logs containing Thing titles or notes. Test fixtures are synthetic and written by hand. If a task appears to require real data in the repository, that is a design error — send mail to mayor rather than committing it.
 - **Nothing in GitHub Actions reads the graph.** No workflow, job or automation in this
   repository may read an `/api` route or anything else that answers with Things. `/healthz` and
@@ -90,6 +91,11 @@ retired in #1461 and a value left in a deploy's environment is ignored. `SECRET_
 human-provisioned: agents cannot mint it. An empty value is not a dev-mode bypass — `/mcp` answers
 401 to every request and logs a warning at startup, while `/healthz` stays green so a missing
 secret cannot roll a deploy back. `/mcp` is open to every account in `ALLOWED_EMAILS`.
+
+`REQUESTY_API_KEY`, the key for the embedding service `search_things` uses (#1948), is
+human-provisioned in the same way: it is kept in Doppler and set on each Railway deploy, and agents
+cannot mint it or verify that it is set. Empty is safe — the boot succeeds and `search_things`
+answers by words alone with `by_meaning` false. The key is never logged.
 
 The container runs `alembic upgrade head` on startup. A migration failure now fails the boot: there
 is no `create_all` fallback, because a schema built from ORM metadata would omit the journal's
@@ -397,8 +403,8 @@ Creating documentation that claims success on an action you cannot perform is a 
   database import, so `backend/tests/test_thing_rules.py` tests them without a `session`
 - Reads: `backend/queries.py` — the indexed queries, including `user_model`
 - Retained reference, not built or shipped: `reference/oauth/` (see its README)
-- MCP: `backend/mcp_server.py` — the twenty-one tools wrapping `service.py`, `queries.py` and
-  `prompts.py`, behind the OAuth JWT the Google sign-in mints; every
+- MCP: `backend/mcp_server.py` — the twenty-two tools wrapping `service.py`, `queries.py`,
+  `search.py` and `prompts.py`, behind the OAuth JWT the Google sign-in mints; every
   writing tool takes a required `actor`, and hard delete is not exposed.
   `get_initial_instructions` and `get_scheduled_instructions` are the two tools that touch no
   data: the first returns the default behaviour, and the server's `instructions` tell a session to
@@ -406,7 +412,11 @@ Creating documentation that claims success on an action you cannot perform is a 
   scheduled task's own prompt asks for.
   `journal_since` is the one cross-Thing journal read, filtered by actor, for the learning pass.
   The four user-model tools are `record_preference`, `add_preference_evidence`, `reject_preference` and
-  `get_user_model`; the same model is also served as the `reli://user-model` resource
+  `get_user_model`; the same model is also served as the `reli://user-model` resource.
+  `search_things` is the one search, by meaning and by words
+- Search by meaning: `backend/search.py` — `search_things`, the `search_embeddings` cache filled
+  lazily by the search itself, words via Postgres full-text; not graph state, not journalled
+- Embeddings: `backend/embeddings.py` — the only module that reaches a model; vectors only
 - Scheduled passes: `prompts/scheduled/` — the three saved prompts for the claude.ai scheduled
   tasks, plain files served by `get_scheduled_instructions` rather than MCP prompts, with the
   default voice and the conventions from `backend/prompts.py` pasted verbatim and

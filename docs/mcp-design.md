@@ -2,11 +2,12 @@
 
 ## 1. Overview
 
-`/mcp` is the only way into the graph. `backend/mcp_server.py` registers twenty-one tools, four
+`/mcp` is the only way into the graph. `backend/mcp_server.py` registers twenty-two tools, four
 prompts and two resources, each a thin wrapper over `backend/service.py` (writes),
-`backend/queries.py` (graph reads) or `backend/prompts.py` (the behaviour). No
-judgement happens in that module and no model is called from it: the tools hand Claude the graph
-and Claude decides what it means. Rationale: [vision.md §4.2](vision.md#42-mcp--the-only-way-in).
+`backend/queries.py` (graph reads), `backend/search.py` (search by meaning) or `backend/prompts.py`
+(the behaviour). No judgement happens in that module; the one model reached through it is the
+embedding service behind `search_things`, which returns vectors and decides nothing. The tools hand
+Claude the graph and Claude decides what it means. Rationale: [vision.md §4.2](vision.md#42-mcp--the-only-way-in).
 
 The server's `instructions` string tells a connected session to call `get_initial_instructions`
 before anything else, then the shape of the graph (Things,
@@ -74,10 +75,11 @@ Reads — no `actor`:
 | Tool | Does |
 |---|---|
 | `get_thing` | One Thing and every edge touching it, each with the id `unrelate` takes. |
-| `find_things` | Things matching every filter given — `tags` (`match` any/all), `active`, a check-in window, a priority range, `limit` (1–1000, default 100). A filter, not a search: there is no text matching anywhere in Reli. |
+| `find_things` | Things matching every filter given — `tags` (`match` any/all), `active`, a check-in window, a priority range, `limit` (1–1000, default 100). A filter, not a search: to find Things by what they say, use `search_things`. |
+| `search_things` | Things whose title, description or notes match `query` (1–1000 characters) by meaning and by words, most relevant first — `tags` (`match` any/all), `active` (default true, null for both), `limit` (1–50, default 10). Answers `{"result": [{"thing", "score"}], "by_meaning"}`: `score` is 0 to 1 and Reli applies no threshold; `by_meaning` is false when the embedding service was unavailable and the answer is by words alone. Without `tags`, Reli's own records (`INTERNAL_TAGS`) are left out. A Thing is embedded by the first search that covers it, never on save (#1948). |
 | `get_related` | The neighbourhood of a Thing within `depth` hops, following edges in both directions, optionally restricted to some `types`. |
 | `due_for_checkin` | Active Things whose check-in date has arrived, as of today or `as_of`, less the `INTERNAL_TAGS` — a heartbeat is dated by design and is read through `find_things` on its tag instead. |
-| `stale` | Active Things untouched for at least `days` (default 30). |
+| `stale` | Active Things untouched for at least `days` (default 30), less ideas (`#Idea`), which are kept rather than followed up. |
 | `blocked` | Things whose `Blocks` target is still active. |
 | `needs_input` | Active Things tagged `#NeedsInput` — what only the user can settle — most important first, capped at `limit` (1–1000, default 100) with `total` and `truncated`. The tag is what the prompts apply to a Thing that cannot be resolved from Calendar, Gmail or the graph. |
 | `children` | The targets of a Thing's `ChildOf` edges. |

@@ -8,7 +8,7 @@ Reli is the memory and obligations layer for a Claude-run PA, measured by one te
 
 ### Requirement: No model inside Reli
 
-No LLM call SHALL originate inside the service, and the service's full test and quality gates SHALL pass with no model credential in the environment. Every judgement SHALL happen in the Claude session using Reli.
+No LLM call SHALL originate inside the service, except the embedding call search by meaning makes (#1948), which sends the text of Things and of a query to an embedding service and gets vectors back — no text generation, no ranking by a chat model, no other model call. The service's full test and quality gates SHALL pass with no model credential in the environment. Every judgement SHALL happen in the Claude session using Reli.
 
 #### Scenario: Gates without a model key
 - GIVEN an environment with no LLM API key

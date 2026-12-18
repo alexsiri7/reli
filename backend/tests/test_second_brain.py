@@ -5,8 +5,8 @@ checked against the text ``get_initial_instructions`` serves. Like ``test_schedu
 that can prove only what the text tells a session, so every literal lives at the top and a wording
 change fails one obvious place; the text wraps its lines and the literals do not, so it is compared
 with its whitespace collapsed. The standing-queries and things-graph scenarios bind the graph, so
-they go through the MCP tools a session calls. The search tool does not exist yet and is reached
-through ``call_tool`` by name, so this file imports nothing #1948 has still to write.
+they go through the MCP tools a session calls; the search is reached through ``call_tool`` so its
+structured output is what is read.
 """
 
 import asyncio
@@ -42,7 +42,6 @@ RELATED_TO = "RelatedTo"
 SENTENCE_OF_CONTEXT = "a sentence of context"
 
 IDEAS_PENDING = pytest.mark.xfail(strict=True, reason="#1950 implements spec change #1946")
-SEARCH_PENDING = pytest.mark.xfail(strict=True, reason="#1948 implements spec change #1946")
 
 
 def _text():
@@ -150,7 +149,6 @@ def test_a_confirmed_link_is_a_related_to_edge_with_a_sentence_of_context():
 # --- standing-queries: What has gone stale ---------------------------------
 
 
-@SEARCH_PENDING
 def test_an_old_idea_is_not_stale(tools):
     """Scenario: An old idea."""
     idea = create_thing(actor="claude_interactive", title="music-driven city moods", tags=[IDEA_TAG])
@@ -168,7 +166,6 @@ def test_an_old_idea_is_not_stale(tools):
 # --- standing-queries: Search by meaning -----------------------------------
 
 
-@SEARCH_PENDING
 def test_a_search_in_different_words_finds_the_same_idea(tools):
     """Scenario: Different words, same idea."""
     create_thing(actor="claude_interactive", title="Pet game where the creatures learn from you", tags=[IDEA_TAG])
@@ -176,7 +173,6 @@ def test_a_search_in_different_words_finds_the_same_idea(tools):
     assert "Pet game where the creatures learn from you" in _search(query="AI characters that adapt to the player")
 
 
-@SEARCH_PENDING
 def test_a_thing_just_captured_is_returned(tools):
     """Scenario: A Thing just captured. Searched at once, which is inside the minute the spec allows."""
     create_thing(actor="claude_interactive", title="Book the Lisbon flat")
@@ -184,7 +180,6 @@ def test_a_thing_just_captured_is_returned(tools):
     assert "Book the Lisbon flat" in _search(query="Lisbon flat")
 
 
-@SEARCH_PENDING
 def test_a_briefing_is_left_out_of_an_untagged_search(tools):
     """Scenario: Bookkeeping stays out."""
     create_thing(

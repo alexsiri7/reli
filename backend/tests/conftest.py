@@ -8,8 +8,11 @@ not just the ORM models, the thing under test.
 Set ``RELI_TEST_DATABASE_URL`` to run against an existing database instead of starting a container.
 """
 
+import math
 import os
-from collections.abc import Generator, Iterator
+import re
+import zlib
+from collections.abc import Generator, Iterator, Sequence
 from contextlib import contextmanager
 
 import pytest
@@ -36,6 +39,50 @@ def _rate_limits_out_of_the_way(monkeypatch):
     rate_limit._BUCKETS.clear()
     for name in ("RATE_LIMIT_REGISTRATION_PER_MINUTE", "RATE_LIMIT_AUTH_PER_MINUTE", "RATE_LIMIT_API_PER_MINUTE"):
         monkeypatch.setattr(settings, name, 10_000)
+
+
+class FakeEmbedder:
+    """Stands in for ``backend.embeddings.embed`` in every test, so no test reaches the network.
+
+    A word votes for a bucket of a small vector, through a hand-written table of synonyms first, so
+    "creatures that learn" and "characters that adapt" land near each other as they would for a
+    real model. ``calls`` records each batch sent; ``available = False`` is the service being down.
+    """
+
+    CONCEPTS = {
+        **dict.fromkeys(("pet", "creature", "creatures", "character", "characters"), "creature"),
+        **dict.fromkeys(("learn", "learns", "adapt", "adapts"), "adapt"),
+        **dict.fromkeys(("game", "player", "play"), "play"),
+    }
+    DIMENSIONS = 64
+
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+        self.available = True
+
+    def __call__(self, texts: Sequence[str]) -> list[list[float]]:
+        from backend.embeddings import EmbeddingUnavailable
+
+        if not self.available:
+            raise EmbeddingUnavailable("the fake is down")
+        self.calls.append(list(texts))
+        return [self._vector(t) for t in texts]
+
+    def _vector(self, text: str) -> list[float]:
+        vector = [0.0] * self.DIMENSIONS
+        for word in re.findall(r"\w+", text.casefold()):
+            vector[zlib.crc32(self.CONCEPTS.get(word, word).encode()) % self.DIMENSIONS] += 1
+        norm = math.sqrt(sum(x * x for x in vector)) or 1.0
+        return [x / norm for x in vector]
+
+
+@pytest.fixture(autouse=True)
+def fake_embedder(monkeypatch) -> FakeEmbedder:
+    from backend import embeddings
+
+    fake = FakeEmbedder()
+    monkeypatch.setattr(embeddings, "embed", fake)
+    return fake
 
 
 @pytest.fixture(scope="session")
