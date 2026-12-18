@@ -7,7 +7,8 @@
   Postgres via testcontainers) and production
 - **Node 22** — only for frontend development; the Docker image builds the bundle itself
 
-There is no LLM key to provision. Reli has one user and no accounts: the only sign-in is the
+There is no LLM key to provision. The one optional model key is `REQUESTY_API_KEY`, for the
+embedding service search by meaning uses (#1948); without it search answers by words alone. Reli has one user and no accounts: the only sign-in is the
 Google account in `ALLOWED_EMAILS`, which a claude.ai connector authorises with (see
 [Connecting Claude](#connecting-claude)).
 

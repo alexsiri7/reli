@@ -34,7 +34,7 @@ This section exists so the next rebuild doesn't repeat the last one. It is not h
 
 ## 3. Principles
 
-1. **No model inside Reli.** Reli is deterministic: storage, queries, and a journal. Every judgement call happens in Claude — interactively via MCP, or in a scheduled headless session. Reli can be fully tested without recording a single LLM interaction.
+1. **No model inside Reli, but one: embeddings for search.** Reli is deterministic: storage, queries, and a journal. Every judgement call happens in Claude — interactively via MCP, or in a scheduled headless session. The single exception, decided by the owner on 2026-12-18 (#1948), is a hosted embedding service (`text-embedding-3-small` through Requesty) that turns the text of Things and of a search into vectors for search by meaning. It generates no text, ranks nothing by a chat model and decides nothing. Reli can be fully tested without recording a single model interaction: the tests use a fake embedder and never call the network.
 2. **Proactivity is a query, not an inference.** What needs attention is answerable from `checkin_date`, staleness and tags. Reasoning is applied to the result, never used to produce it.
 3. **Every claim links to its evidence.** A preference, an inference, a derived state — each carries relationships to the Things and journal entries that support it. Nothing free-floating.
 4. **The journal is the training data.** Every mutation is recorded, attributed and kept. It is not only an audit trail; it is the only source of implicit learning.
@@ -46,13 +46,13 @@ This section exists so the next rebuild doesn't repeat the last one. It is not h
 
 ### 4.1 Reli — the data service
 
-Python/FastAPI over Postgres. No LLM dependency. Four things live here:
+Python/FastAPI over Postgres. No LLM dependency; the one model call is the embedding service search by meaning uses (principle 1). Four things live here:
 
 **Things.** The universal entity, carried forward from v3.0 substantially unchanged: `title`, `description`, `notes` (a slug → markdown dictionary), `tags`, `urls`, `checkin_date`, `priority`, `active`, timestamps. Meaning emerges from tags and relationships rather than a type column. JSONB gives the schemaless flexibility the original spec wanted from MongoDB, without a second database technology.
 
 **Relationships.** Typed, directional links between Things: `ChildOf`, `Blocks`, `RelatedTo`, `EvidenceFor`, `References`. Hierarchy is a `ChildOf` relationship and nothing else — `parent_id` does not exist. Two competing hierarchies is what made the last schema unsound.
 
-**Queries.** Not just CRUD. The service answers the questions proactivity actually needs: what is due for check-in, what has gone stale, what is tagged `#NeedsInput`, what is blocked, what relates to this. These are indexed queries, not searches.
+**Queries.** Not just CRUD. The service answers the questions proactivity actually needs: what is due for check-in, what has gone stale, what is tagged `#NeedsInput`, what is blocked, what relates to this. These are indexed queries, not searches. Search by meaning is the one search: it ranks Things against a free-text query by meaning and by words, and falls back to words when the embedding service is unavailable.
 
 **The mutations journal.** Append-only. Every create, update, relate and delete, with actor (user, interactive Claude, cron), timestamp, and before/after state. Present from the first migration — retrofitting it means permanently losing the history that makes learning possible.
 
@@ -148,18 +148,18 @@ Deadlines, where they matter, live in `notes` as context. The check-in date is a
 Explicitly not being built, and not to be added without revisiting this document:
 
 - A chat panel, or any write path through the frontend. claude.ai is where things happen; the web view is for looking.
-- Any LLM call originating inside the Reli service.
-- Any third-party data integration inside Reli. If a pass needs outside data, the session running it brings its own connector.
+- Any model call originating inside the Reli service other than the embedding call search by meaning makes — no text generation, no ranking by a chat model.
+- Any third-party data integration inside Reli. If a pass needs outside data, the session running it brings its own connector. The embedding service is not a data integration: it receives the title, description and notes of the Things a search covers, returns vectors, and reads nothing from outside.
 - Multi-user, authentication beyond single-user access control, sharing, or public availability.
-- An erasure or redaction path for personal data. This is the household position on GDPR (Art. 2(2)(c)): one user, one instance, no third-party accounts, and the owner controls all the data. Erasure means deleting the deployment. There is no `redact_thing` tool, and the journal stays append-only (principle 4). This is revisited if Reli becomes multi-user.
+- An erasure or redaction path for personal data. This is the household position on GDPR (Art. 2(2)(c)): one user, one instance, no third-party accounts beyond the embedding service, which receives the text of the Things search covers (accepted by the owner, #1948), and the owner controls all the data. Erasure means deleting the deployment. There is no `redact_thing` tool, and the journal stays append-only (principle 4). This is revisited if Reli becomes multi-user.
 - A findings table, confidence decay algorithms, or any derived-state store that doesn't link to its evidence.
-- Vector search. For one user's Things, `checkin_date`, tags and Postgres full-text are sufficient, and dropping ChromaDB removes a stateful component from the deployment.
+- A separate vector store. Search by meaning keeps its embeddings in a Postgres table beside the graph and compares them in the service; there is no ChromaDB and no pgvector, and dropping ChromaDB removed a stateful component from the deployment.
 - Concerns as modular domain monitors. The idea is sound and may return, but it is a layer on top of a working core, not part of it.
 - Delivery channels beyond the morning conversation and ntfy. Telegram, email digests and speech are all deferred.
 
 ## 8. Deployment
 
-Unchanged, and reused wholesale: Docker, Railway (staging and production), Cloudflare Tunnel, GitHub Actions CI, `scripts/gates.sh` for test, lint and typecheck gates. The database becomes Postgres. The frontend is rebuilt as a read-only view against the new schema — the existing React app assumed a chat-first application and a data model that no longer exists. The only Google credential in the deploy is the sign-in OAuth client — `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, read to sign a user in and for nothing else, with nothing derived from them that outlives a request. There is no data-access grant and no refresh token.
+Unchanged, and reused wholesale: Docker, Railway (staging and production), Cloudflare Tunnel, GitHub Actions CI, `scripts/gates.sh` for test, lint and typecheck gates. The database becomes Postgres. The frontend is rebuilt as a read-only view against the new schema — the existing React app assumed a chat-first application and a data model that no longer exists. The only Google credential in the deploy is the sign-in OAuth client — `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, read to sign a user in and for nothing else, with nothing derived from them that outlives a request. There is no data-access grant and no refresh token. The only other credential is `REQUESTY_API_KEY`, for the embedding service; without it search answers by words alone.
 
 ## 9. What done looks like
 

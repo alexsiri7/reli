@@ -6,13 +6,13 @@ How Reli relates to other projects in the personal AI space.
 
 [OB1](https://github.com/NateBJones-Projects/OB1) is a shared memory layer for AI tools — Postgres + pgvector, accessible via MCP. Its tagline: "One database, one AI gateway, one chat channel."
 
-**Overlap:** Both want to be the persistent memory that follows you across AI clients, both use MCP as the integration protocol, both are self-hosted, both put no model inside the service.
+**Overlap:** Both want to be the persistent memory that follows you across AI clients, both use MCP as the integration protocol, both are self-hosted, both keep reasoning out of the service — the one model either calls is an embedding model, for search.
 
 **Where they differ:**
 
 | | OB1 | Reli |
 |---|---|---|
-| Storage | Flat "thoughts" + vector search | Typed Things with five relationship types; hierarchy is a `ChildOf` edge |
+| Storage | Flat "thoughts" + vector search | Typed Things with five relationship types; hierarchy is a `ChildOf` edge. Search by meaning keeps its embeddings in a plain Postgres table, without pgvector (#1948) |
 | Reasoning | None — the calling agent figures it out | None in Reli either — Claude reasons over MCP. The difference is the PA prompts Reli serves: capture, daily planning, project planning, review |
 | Learning | None — it's a database | Preferences as evidence-linked Things, explicit from conversation and implicit from the journal; strength is a count of evidence, there is no confidence score |
 | Proactive | None | `checkin_date` as Claude's obligation to verify, answered by indexed queries (`due_for_checkin`, `stale`, `blocked`) and discharged by scheduled Claude sessions (prompt files under `prompts/scheduled/`; running them as claude.ai scheduled tasks is a pending human step) |

@@ -26,7 +26,7 @@ For how Reli compares to related projects, see [comparisons](docs/comparisons.md
 **Frontend:** React + TypeScript, built with Vite and served by the same container — a read-only view over the graph, with rejecting a preference as its only write
 **Storage:** Postgres
 **Interface:** MCP — every write goes through an MCP client, except rejecting a preference; the `/api` routes the web view reads are read-only
-**Integrations:** none — Reli holds no third-party data integration; a session that needs Calendar or Gmail brings its own connector (#1488). Google is reached only to sign a user in
+**Integrations:** none for data — Reli holds no third-party data integration; a session that needs Calendar or Gmail brings its own connector (#1488). Google is reached only to sign a user in, and an embedding service (`text-embedding-3-small` through Requesty) only for search by meaning (#1948)
 **Infrastructure:** Docker, Cloudflare Tunnel, GitHub Actions CI, Railway (staging + production deploy)
 
 Today the service is the data layer, the MCP tools over it at `/mcp` — including the user model — the read-only web view at `/` with the `/api` routes behind it, and a health check. The scheduled passes are prompt files under `prompts/scheduled/`, run as Claude scheduled tasks against that same `/mcp`.
@@ -126,6 +126,8 @@ backend/
   db_models.py         # things, relationships, journal, and the enums
   service.py           # the only write path; every mutation is journalled
   queries.py           # the indexed queries: due_for_checkin, stale, blocked, needs_input, related, children, find_things, user_model
+  search.py            # search by meaning: search_things, its embedding cache, and the words fallback
+  embeddings.py        # the one model call: text in, vectors out, for search
   config.py            # settings from the environment
   db_engine.py         # the Postgres engine and session factory
   alembic/versions/    # the v4 baseline migration
