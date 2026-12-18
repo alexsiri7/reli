@@ -29,7 +29,10 @@ INTERACTIVE = 'actor="claude_interactive"'
 
 KINDRED = "Kindred"
 JOURNAL_QUESTION = "how the previous day went"
-TAP_OR_LINE = "a tap or a line"
+GROUNDED = "ground it in something you already know from this session"
+NO_MOOD_SCALE = "Never a mood scale"
+VARIED = "Vary the angle from one morning to the next"
+ONE_FOLLOW_UP = "one follow-up question is allowed, and then no more"
 OWN_WORDS = "own words"
 ADDING_NOTHING = "adding nothing"
 ENTRY_ID = "entry's id"
@@ -102,11 +105,21 @@ def test_a_one_line_answer_is_saved_to_kindred_and_linked_by_id():
 
     assert KINDRED in text
     assert JOURNAL_QUESTION in text
-    assert TAP_OR_LINE in text
     assert OWN_WORDS in text
     assert ADDING_NOTHING in text
     assert ENTRY_ID in text
     assert NOT_COPIED in text
+
+
+def test_the_journal_question_is_grounded_in_yesterday_and_not_a_mood_scale():
+    """Scenario: Grounded in yesterday."""
+    text = _text("morning")
+
+    assert JOURNAL_QUESTION in text
+    assert GROUNDED in text
+    assert NO_MOOD_SCALE in text
+    assert VARIED in text
+    assert ONE_FOLLOW_UP in text
 
 
 def test_a_skipped_journal_question_saves_nothing():
