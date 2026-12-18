@@ -24,6 +24,9 @@ SAME_TURN = "in the same turn"
 WITHOUT_ASKING = "without asking first"
 OWN_WORDS = "own words"
 ONE_LINE = "in one line"
+FULLER_THOUGHT = "fuller thought goes in `description`"
+SOURCE_IN_URLS = "the source in `urls`"
+CONTEXT_EDGE = "a `ChildOf` or `RelatedTo` edge links it to any project or person"
 SEARCH_FIRST = "search for the same idea"
 UPDATE_INSTEAD = "update that Thing instead"
 PASSING_REMARKS = "passing remarks"
@@ -74,6 +77,17 @@ def test_an_idea_in_the_middle_of_another_topic_is_kept_and_reported_in_one_line
     assert WITHOUT_ASKING in text
     assert OWN_WORDS in text
     assert ONE_LINE in text
+
+
+def test_an_idea_from_an_article_holds_its_link_and_its_project():
+    """Scenario: An idea from an article."""
+    text = _text()
+
+    assert IDEA_TAG in text
+    assert OWN_WORDS in text
+    assert FULLER_THOUGHT in text
+    assert SOURCE_IN_URLS in text
+    assert CONTEXT_EDGE in text
 
 
 def test_the_same_idea_again_updates_the_thing_it_already_has():
