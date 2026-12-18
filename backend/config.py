@@ -68,6 +68,12 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_ID: str = ""
     GOOGLE_CLIENT_SECRET: str = ""
 
+    # --- Search by meaning (#1948) ---
+    # The key for the embedding service search_things uses (text-embedding-3-small through Requesty,
+    # backend/embeddings.py). Human-provisioned, kept in Doppler; never logged. Empty is safe: the
+    # boot succeeds and search answers by words alone, saying that meaning was not used.
+    REQUESTY_API_KEY: str = ""
+
     # --- Production ---
     # Railway sets RAILWAY_ENVIRONMENT_NAME on every deploy, staging included; PRODUCTION is the
     # same switch for a host outside it. Either one set marks a deploy, which takes the API docs

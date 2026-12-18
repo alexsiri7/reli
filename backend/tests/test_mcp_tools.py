@@ -68,6 +68,7 @@ TOOL_NAMES = {
     "unrelate",
     "get_thing",
     "find_things",
+    "search_things",
     "get_related",
     "due_for_checkin",
     "stale",
@@ -126,7 +127,7 @@ def _tool_schemas():
 # --- The surface -----------------------------------------------------------
 
 
-def test_the_exposed_tools_are_exactly_the_twenty_one():
+def test_the_exposed_tools_are_exactly_the_twenty_two():
     assert set(_tool_schemas()) == TOOL_NAMES
 
 

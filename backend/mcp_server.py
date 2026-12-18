@@ -1,7 +1,8 @@
 """The MCP surface: the only way into the graph.
 
 Every tool here is a thin wrapper over :mod:`backend.service` (writes) or :mod:`backend.queries`
-(graph reads). No judgement happens in this module and no model is called from it — the tools hand
+(graph reads). No judgement happens in this module; the one model reached through it is the embedding
+service behind :func:`search_things`, which returns vectors and decides nothing — the tools hand
 Claude the graph and Claude decides what it means.
 
 Writing tools take ``actor`` as a required argument with no default, so a write cannot reach the
@@ -21,7 +22,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
-from . import prompts, queries, service
+from . import prompts, queries, search, service
 from .db_engine import open_session as _session
 from .db_models import (
     OBSERVATION_TAG,
@@ -103,8 +104,9 @@ reli_mcp = MCPServer(
         "it returns how to behave as the user's assistant with Reli attached. "
         "There is no type column: what a Thing is lives in its tags and its edges, and hierarchy "
         "is a ChildOf relationship. "
-        "Read with get_thing, find_things, get_related, children and the standing questions "
-        "due_for_checkin, stale, blocked and needs_input. Write with create_thing, update_thing, "
+        "Read with get_thing, find_things, search_things (by meaning and by words), get_related, "
+        "children and the standing questions due_for_checkin, stale, blocked and needs_input. "
+        "Write with create_thing, update_thing, "
         "archive_thing, relate and unrelate. "
         "Every write requires an actor and is recorded in an append-only journal: pass "
         "'claude_interactive' when a person is in the conversation and 'claude_scheduled' when the "
@@ -408,7 +410,7 @@ def find_things(
 ) -> list[dict[str, Any]]:
     """Things matching every filter given, highest priority first.
 
-    This is a filter, not a search: there is no text matching anywhere in Reli.
+    This is a filter, not a search: to find Things by what they say, use search_things.
 
     Args:
         tags: Restrict to Things carrying these tags. Omitted or empty means no tag filter — which
@@ -437,6 +439,40 @@ def find_things(
             limit=limit,
         )
         return [_thing_dict(thing) for thing in things]
+
+
+@_tool()
+def search_things(
+    query: Annotated[str, Field(min_length=1, max_length=1000)],
+    tags: list[str] | None = None,
+    match: Literal["any", "all"] = "any",
+    active: bool | None = True,
+    limit: Annotated[int, Field(ge=1, le=search.MAX_SEARCH_LIMIT)] = 10,
+) -> dict[str, Any]:
+    """Things whose title, description or notes match the query by meaning and by words.
+
+    Most relevant first, each with a score from 0 to 1. Reli applies no threshold: how related a
+    score makes a Thing is yours to judge. Reli's own records are left out unless their tags are
+    asked for.
+
+    Args:
+        query: What to look for, in any words.
+        tags: Restrict to Things carrying these tags. Omitted or empty searches every Thing except
+            Reli's own records.
+        match: 'any' matches Things with at least one of the tags, 'all' requires every one.
+        active: True for live Things, False for archived only, null for both.
+        limit: How many to return at most, 1 to 50.
+
+    Returns:
+        ``result``, each Thing with its ``score``, and ``by_meaning``: false when the embedding
+        service was unavailable and the answer is by words alone.
+    """
+    with _session() as session:
+        found = search.search_things(session, query=query, tags=tags, match=match, active=active, limit=limit)
+        return {
+            "result": [{"thing": _thing_dict(f.thing), "score": f.score} for f in found.found],
+            "by_meaning": found.by_meaning,
+        }
 
 
 @_tool()
@@ -483,6 +519,8 @@ def due_for_checkin(as_of: date | None = None) -> list[dict[str, Any]]:
 @_tool()
 def stale(days: Annotated[int, Field(ge=1, le=MAX_STALE_DAYS)] = 30) -> list[dict[str, Any]]:
     """Active Things untouched for at least this many days, longest untouched first.
+
+    An idea (#Idea) is kept, not followed up, so it never goes stale.
 
     Args:
         days: How many days of silence counts as stale, 1 to 36500.

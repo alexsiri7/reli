@@ -17,6 +17,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from sqlmodel import Session, SQLModel, col, or_, select
 
 from .db_models import (
+    IDEA_TAG,
     INTERNAL_TAGS,
     NEEDS_INPUT_TAG,
     PREFERENCE_TAG,
@@ -138,10 +139,17 @@ def due_for_checkin(session: Session, as_of: date) -> list[ThingRecord]:
 
 
 def stale(session: Session, since: datetime) -> list[ThingRecord]:
-    """Active Things untouched since *since*, longest untouched first."""
+    """Active Things untouched since *since*, longest untouched first.
+
+    An idea (``#Idea``) is kept, not followed up, so it never goes stale (#1946).
+    """
     statement = (
         select(ThingRecord)
-        .where(col(ThingRecord.active).is_(True), col(ThingRecord.updated_at) < since)
+        .where(
+            col(ThingRecord.active).is_(True),
+            col(ThingRecord.updated_at) < since,
+            ~_tagged([IDEA_TAG], "any"),
+        )
         .order_by(col(ThingRecord.updated_at).asc())
     )
     return list(session.exec(statement).all())
@@ -195,9 +203,9 @@ MAX_RELATED_DEPTH = 5
 
 # The ceiling every caller-supplied ``limit`` is validated against, at both boundaries —
 # ``backend/api.py`` and ``backend/mcp_server.py`` — so the two cannot drift. The standing questions
-# that take no ``limit`` (``due_for_checkin``, ``stale``, ``blocked``) and ``relationships_for`` are
-# bounded by the size of one person's graph rather than by the caller and stay unbounded;
-# ``STATEMENT_TIMEOUT`` in ``backend/db_engine.py`` is their backstop (#1535).
+# that take no ``limit`` (``due_for_checkin``, ``stale``, ``blocked``), ``relationships_for`` and
+# ``search_scope`` are bounded by the size of one person's graph rather than by the caller and stay
+# unbounded; ``STATEMENT_TIMEOUT`` in ``backend/db_engine.py`` is their backstop (#1535).
 MAX_LIMIT = 1000
 
 _RELATED_WALK = text(
@@ -443,6 +451,25 @@ def find_things(
     return list(session.exec(statement).all())
 
 
+def search_scope(
+    session: Session,
+    *,
+    tags: Sequence[str] | None = None,
+    match: Literal["any", "all"] = "any",
+    active: bool | None = True,
+) -> list[ThingRecord]:
+    """The Things a search by meaning covers: a filter, so the text is matched elsewhere.
+
+    *active* and the tag filter mean what they do in :func:`find_things`. Without *tags*, Reli's
+    own records (``INTERNAL_TAGS``) are left out; asking for their tags is the only way to search
+    them (*What a search by meaning covers*, #1946).
+    """
+    conditions = [_tagged(tags, match) if tags else ~_tagged(INTERNAL_TAGS, "any")]
+    if active is not None:
+        conditions.append(col(ThingRecord.active).is_(active))
+    return list(session.exec(select(ThingRecord).where(*conditions)).all())
+
+
 def history(session: Session, entity_id: uuid.UUID, limit: int = 200) -> History:
     """The most recent *limit* journal entries for one entity, oldest first within that window.
 
@@ -560,7 +587,7 @@ def user_model(
     :func:`backend.thing_rules.has_recordable_scope` — SQL's ``btrim`` would let a tab through.
 
     *scope* matches exactly, case aside: ``scheduling`` and ``scheduling-preferences`` are different
-    scopes, because there is no text search anywhere in Reli. There is deliberately no limit —
+    scopes, because a scope is matched exactly, never searched. There is deliberately no limit —
     scope is the mechanism for loading what a session needs rather than everything.
 
     Rejected preferences are left out unless *include_rejected*, so the learning pass can ask for
