@@ -13,7 +13,6 @@ import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import pytest
 from sqlalchemy import text
 
 from backend.db_models import BRIEFING_TAG, IDEA_TAG
@@ -41,8 +40,6 @@ NOT_AGAIN = "already resurfaced"
 RELATED_TO = "RelatedTo"
 SENTENCE_OF_CONTEXT = "a sentence of context"
 
-IDEAS_PENDING = pytest.mark.xfail(strict=True, reason="#1950 implements spec change #1946")
-
 
 def _text():
     return " ".join(get_initial_instructions().split())
@@ -57,7 +54,6 @@ def _search(**arguments):
 # --- assistant-behaviour: the default behaviour ----------------------------
 
 
-@IDEAS_PENDING
 def test_the_default_behaviour_covers_ideas_and_resurfacing():
     """Scenario: An ordinary conversation, as #1946 widened it to ideas and resurfacing."""
     text = _text()
@@ -69,7 +65,6 @@ def test_the_default_behaviour_covers_ideas_and_resurfacing():
 # --- assistant-behaviour: Ideas are kept as they come up -------------------
 
 
-@IDEAS_PENDING
 def test_an_idea_in_the_middle_of_another_topic_is_kept_and_reported_in_one_line():
     """Scenario: An idea in the middle of another topic."""
     text = _text()
@@ -81,7 +76,6 @@ def test_an_idea_in_the_middle_of_another_topic_is_kept_and_reported_in_one_line
     assert ONE_LINE in text
 
 
-@IDEAS_PENDING
 def test_the_same_idea_again_updates_the_thing_it_already_has():
     """Scenario: The same idea again."""
     text = _text()
@@ -91,7 +85,6 @@ def test_the_same_idea_again_updates_the_thing_it_already_has():
     assert UPDATE_INSTEAD in text
 
 
-@IDEAS_PENDING
 def test_claudes_own_suggestion_is_not_kept_as_an_idea():
     """Scenario: Claude's own suggestion."""
     text = _text()
@@ -105,7 +98,6 @@ def test_claudes_own_suggestion_is_not_kept_as_an_idea():
 # --- assistant-behaviour: Related Things are resurfaced when they matter ---
 
 
-@IDEAS_PENDING
 def test_an_old_idea_is_brought_back_in_one_line_with_its_date_and_why():
     """Scenario: An old idea meets a new one."""
     text = _text()
@@ -117,7 +109,6 @@ def test_an_old_idea_is_brought_back_in_one_line_with_its_date_and_why():
     assert WHY_RELATED in text
 
 
-@IDEAS_PENDING
 def test_loosely_related_things_are_not_mentioned():
     """Scenario: Nothing clearly related."""
     text = _text()
@@ -127,7 +118,6 @@ def test_loosely_related_things_are_not_mentioned():
     assert LOOSELY_RELATED in text
 
 
-@IDEAS_PENDING
 def test_a_thing_already_resurfaced_is_not_brought_back_again():
     """Requirement: a Thing already resurfaced in the conversation is not brought back in it."""
     text = _text()
@@ -136,7 +126,6 @@ def test_a_thing_already_resurfaced_is_not_brought_back_again():
     assert NOT_AGAIN in text
 
 
-@IDEAS_PENDING
 def test_a_confirmed_link_is_a_related_to_edge_with_a_sentence_of_context():
     """Scenario: Owner confirms the link."""
     text = _text()

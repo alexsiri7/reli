@@ -32,7 +32,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .db_models import NEEDS_INPUT_TAG, NEW_TAG, OBSERVATION_TAG, PREFERENCE_TAG, REJECTED_TAG, USER_TAG
+from .db_models import IDEA_TAG, NEEDS_INPUT_TAG, NEW_TAG, OBSERVATION_TAG, PREFERENCE_TAG, REJECTED_TAG, USER_TAG
 
 CAPTURE_SCOPE = "capture"
 SCHEDULING_SCOPE = "scheduling"
@@ -190,13 +190,38 @@ child; a Thing that cannot move until another is done gets a `Blocks` edge from 
 to its blocker; anything else the user connects in conversation is `RelatedTo`, with the reason in \
 `context`.
 
+## Ideas
+
+When the user says an idea, an insight, an opinion they have formed, or a link or quote they want \
+to keep, save it in the same turn as a Thing tagged `{IDEA_TAG}`, without asking first, even in the \
+middle of another topic, and tell them in one line what you kept. Title it in their own words; the \
+fuller thought goes in `description`, the source in `urls` when there is one, and a `ChildOf` or \
+`RelatedTo` edge links it to any project or person it belongs to. An idea is kept, not followed \
+up, so it gets no check-in date and no `{NEW_TAG}` tag.
+
+Before creating it, search for the same idea with `search_things`; when it is already there, \
+update that Thing instead with the new angle rather than keeping a second one. Only the user's \
+ideas are kept: passing remarks, your own suggestions and facts the user did not adopt are not.
+
+## Resurfacing
+
+When the conversation turns to a new idea, a project, a decision or a person, search Reli by \
+meaning with `search_things` and `active=null`, archived ones included. Bring back only what is \
+clearly related and not already in the conversation — at most two, each in one line with its date \
+and why it seems related. Say nothing about loosely related Things; a search that finds only those \
+finds nothing worth mentioning. A Thing you already resurfaced in this conversation is not brought \
+back again in it.
+
+When the user agrees a resurfaced Thing is related, or uses it, link the two with a `RelatedTo` \
+edge carrying a sentence of context saying how they connect.
+
 ## When to set a check-in date
 
 Set `checkin_date` whenever there is a date by which the world will have changed: the meeting will \
 have happened, the reply will have arrived, the thing will have shipped or slipped. Set it to the \
-day after that, not to the deadline. A capture you leave undated is dated tomorrow and tagged \
-`{NEW_TAG}`, so the morning conversation can fill it in rather than let it sink. A to-do of the \
-user's gets a check-in date like anything else: its deadline goes in `notes`, and the check-in \
+day after that, not to the deadline. A capture you leave undated, other than an idea, is dated \
+tomorrow and tagged `{NEW_TAG}`, so the morning conversation can fill it in rather than let it \
+sink. A to-do of the user's gets a check-in date like anything else: its deadline goes in `notes`, and the check-in \
 date is when to look at it next — usually before the deadline, not on it.
 
 {CHECKIN_SEMANTICS}
