@@ -7,7 +7,7 @@ nothing else — #1471 retired the HTTP Basic password that used to sit beside i
 answer is a 401 naming the sign-in, and with the sign-in unconfigured every request is a 401. One
 path is exempt: `/api/auth/`, the sign-in itself — `GET /api/auth/google`, Google's callback for
 both the web view and the MCP connector, `GET /api/auth/me` and `POST /api/auth/logout` — which
-lives in `backend/auth.py` (see [mcp-design.md](mcp-design.md) §3 and CLAUDE.md's *Google sign-in*)
+lives in `backend/web_sign_in.py` (see [mcp-design.md](mcp-design.md) §3 and CLAUDE.md's *Google sign-in*)
 and is listed below only so its exemption is on record.
 The routes and their response models are in `backend/api.py`, the TypeScript mirror is
 `frontend/src/api.ts`, and the contract is proven by `backend/tests/test_api.py`.

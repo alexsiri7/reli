@@ -154,7 +154,7 @@ The OAuth 2.1 authorization server in `backend/mcp_oauth.py` (#1450, requirement
 claude.ai connector authorise against `/mcp` by signing in to Google rather than carrying a shared
 secret: the connector discovers `/.well-known/oauth-authorization-server`, registers
 itself at `/oauth/register`, is sent through Google by `/oauth/authorize`, lands on
-`/api/auth/google/callback` (`backend/auth.py`), and exchanges the code at `/oauth/token` for an
+`/api/auth/google/callback` (`backend/web_sign_in.py`), and exchanges the code at `/oauth/token` for an
 `aud="mcp"` JWT that `/mcp` accepts. Identity is the Google account: the graph has no users table,
 the allowlisted email lives in the token, and of the seven tables in `backend/oauth_state.py` —
 five `mcp_*`, `web_oauth_sessions` and `revoked_tokens` — six hold only flow state and `mcp_users`
@@ -437,12 +437,14 @@ Creating documentation that claims success on an action you cannot perform is a 
 - Google sign-in: `backend/google_login.py` — the only code that reaches Google at all, and the
   only one that reads the credential: the authorization URL, the code exchange and the id-token
   claims; persists nothing
-- JWTs, the callback and the web session: `backend/auth.py` — `create_jwt` / `decode_jwt`, the
-  allowlist, `GET /api/auth/google/callback` (the one address Google redirects to, for both
-  flows), the web view's `GET /api/auth/google`, `GET /api/auth/me` and `POST /api/auth/logout`,
-  `web_session`, the one reading of the `__Host-reli_session` cookie, and `admit`, the one
-  statement of when a JWT admits a request — the cookie, the `/mcp` bearer check and the rate
-  limiter's keying all call it, so a new admission condition goes there and nowhere else
+- Credential policy and web session: `backend/auth.py` — `create_jwt` / `decode_jwt`, the
+  allowlist, revocation, `web_session` (the one reading of the `__Host-reli_session` cookie),
+  shared redirect, `__Host-` cookie and identity helpers, and `admit`, the one statement of when
+  a JWT admits a request — the cookie, the `/mcp` bearer check and the rate limiter's keying all
+  call it, so a new admission condition goes there and nowhere else
+- Web sign-in and Google callback: `backend/web_sign_in.py` — `GET /api/auth/google`,
+  `GET /api/auth/me`, `POST /api/auth/logout`, and `GET /api/auth/google/callback` (the one
+  address Google redirects to, for both flows)
 - Authorization server: `backend/mcp_oauth.py` — `/.well-known/*`, `/oauth/register`,
   `/oauth/authorize`, `/oauth/token`
 - OAuth flow state: `backend/oauth_state.py` — the four bounded `mcp_*` stores,

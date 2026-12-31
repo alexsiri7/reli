@@ -31,8 +31,6 @@ logger = logging.getLogger(__name__)
 _GUARDED_PREFIX = "/api/"
 _PUBLIC_PREFIX = "/api/auth/"
 
-_NO_CREDENTIAL = "Not signed in: sign in with Google at /."
-
 
 def _is_guarded(path: str) -> bool:
     if path.startswith(_PUBLIC_PREFIX):
@@ -47,7 +45,7 @@ def _refusal(request: Request) -> str | None:
             return None
     except auth.SessionRefused as refused:
         return str(refused)
-    return _NO_CREDENTIAL
+    return auth.NOT_SIGNED_IN
 
 
 class _WebViewAuthMiddleware:

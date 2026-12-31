@@ -35,7 +35,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import api, auth
+from . import api, auth, web_sign_in
 from .config import settings
 
 logger = logging.getLogger(__name__)
@@ -68,7 +68,7 @@ def tier_for(path: str) -> Tier | None:
     """The tier *path* is counted in, or ``None`` when it is exempt."""
     if path == "/oauth/register":
         return Tier("registration", settings.RATE_LIMIT_REGISTRATION_PER_MINUTE)
-    if path.startswith(("/oauth/", f"{auth.router.prefix}/")):
+    if path.startswith(("/oauth/", f"{web_sign_in.router.prefix}/")):
         return Tier("auth", settings.RATE_LIMIT_AUTH_PER_MINUTE)
     if _under(path, api.router.prefix) or _under(path, "/mcp") or path.startswith("/.well-known/"):
         return Tier("api", settings.RATE_LIMIT_API_PER_MINUTE)

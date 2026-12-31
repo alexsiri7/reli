@@ -11,8 +11,8 @@ from sentry_sdk.integrations.fastapi import FastApiIntegration
 from sentry_sdk.integrations.starlette import StarletteIntegration
 from sentry_sdk.types import Event, Hint
 
-from .auth import router as _auth_router
 from .config import settings
+from .web_sign_in import router as _auth_router
 
 logger = logging.getLogger(__name__)
 
