@@ -13,9 +13,8 @@ from the graph, not graph state, so it is not journalled.
 
 from __future__ import annotations
 
-import hashlib
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Literal, NamedTuple
 
@@ -25,6 +24,7 @@ from sqlmodel import Session
 
 from . import embeddings, queries
 from .db_models import ThingRecord
+from .search_ranking import Candidate, PendingEmbedding, plan_embeddings, rank, truncate_text
 
 MAX_SEARCH_LIMIT = 50
 
@@ -72,22 +72,13 @@ def search_text(thing: ThingRecord) -> str:
     return "\n\n".join(parts)
 
 
-def _sent(search: str) -> str:
-    return search.encode()[: embeddings.MAX_INPUT_BYTES].decode(errors="ignore")
-
-
-def _digest(sent: str) -> str:
-    """Names the model as well as the text, so a model change re-embeds rather than mixing spaces."""
-    return hashlib.sha256(f"{embeddings.EMBEDDING_MODEL}\n{sent}".encode()).hexdigest()
-
-
 def _lexemes(session: Session, texts: Sequence[str]) -> list[frozenset[str]]:
     rows = session.connection().execute(_LEXEMES, {"texts": list(texts)}).scalars().all()
     return [frozenset(row) for row in rows]
 
 
 def _vectors(
-    session: Session, query: str, things: Sequence[ThingRecord], texts: Sequence[str]
+    session: Session, query: str, texts: Mapping[uuid.UUID, str]
 ) -> tuple[list[float], dict[uuid.UUID, list[float]]] | None:
     """The query's vector and every Thing's with text, embedding what is missing or out of date.
 
@@ -97,41 +88,36 @@ def _vectors(
     """
     stored = {
         row.thing_id: (row.digest, list(row.embedding))
-        for row in session.connection().execute(_STORED, {"ids": [thing.id for thing in things]})
+        for row in session.connection().execute(_STORED, {"ids": list(texts)})
     }
-
-    vectors: dict[uuid.UUID, list[float]] = {}
-    pending: list[tuple[uuid.UUID, str, str]] = []
-    for thing, search in zip(things, texts, strict=True):
-        sent = _sent(search)
-        if not sent.strip():
-            continue
-        digest = _digest(sent)
-        if thing.id in stored and stored[thing.id][0] == digest:
-            vectors[thing.id] = stored[thing.id][1]
-        else:
-            pending.append((thing.id, digest, sent))
+    plan = plan_embeddings(
+        texts,
+        stored_digests={thing_id: digest for thing_id, (digest, _) in stored.items()},
+        model=embeddings.EMBEDDING_MODEL,
+        max_bytes=embeddings.MAX_INPUT_BYTES,
+    )
+    vectors = {thing_id: stored[thing_id][1] for thing_id in plan.reusable}
 
     try:
-        [query_vector] = embeddings.embed([_sent(query)])
-        for start in range(0, len(pending), embeddings.BATCH_SIZE):
-            batch = pending[start : start + embeddings.BATCH_SIZE]
-            got = embeddings.embed([sent for _, _, sent in batch])
+        [query_vector] = embeddings.embed([truncate_text(query, embeddings.MAX_INPUT_BYTES)])
+        for start in range(0, len(plan.pending), embeddings.BATCH_SIZE):
+            batch = plan.pending[start : start + embeddings.BATCH_SIZE]
+            got = embeddings.embed([item.text for item in batch])
             _store(session, batch, got)
-            vectors.update(zip((thing_id for thing_id, _, _ in batch), got, strict=True))
+            vectors.update(zip((item.thing_id for item in batch), got, strict=True))
     except embeddings.EmbeddingUnavailable:
         return None
 
     return query_vector, vectors
 
 
-def _store(session: Session, batch: Sequence[tuple[uuid.UUID, str, str]], vectors: Sequence[list[float]]) -> None:
+def _store(session: Session, batch: Sequence[PendingEmbedding], vectors: Sequence[list[float]]) -> None:
     now = datetime.now(UTC)
     session.connection().execute(
         _STORE,
         [
-            {"thing_id": thing_id, "digest": digest, "embedding": vector, "embedded_at": now}
-            for (thing_id, digest, _), vector in zip(batch, vectors, strict=True)
+            {"thing_id": item.thing_id, "digest": item.digest, "embedding": vector, "embedded_at": now}
+            for item, vector in zip(batch, vectors, strict=True)
         ],
     )
     session.commit()
@@ -162,22 +148,27 @@ def search_things(
     if not things:
         return SearchResult(found=[], by_meaning=False)
 
-    texts = [search_text(thing) for thing in things]
     # Read before anything is committed: a commit expires every loaded Thing.
-    order = {thing.id: (-thing.priority, thing.title) for thing in things}
-    query_lexemes, *thing_lexemes = _lexemes(session, [query, *texts])
-    meaning = _vectors(session, query, things, texts)
+    by_id = {thing.id: thing for thing in things}
+    texts = {thing.id: search_text(thing) for thing in things}
+    metadata = [(thing.id, thing.priority, thing.title) for thing in things]
 
-    found = []
-    for thing, lexemes in zip(things, thing_lexemes, strict=True):
-        score = len(query_lexemes & lexemes) / len(query_lexemes) if query_lexemes else 0.0
-        if meaning is not None:
-            query_vector, vectors = meaning
-            vector = vectors.get(thing.id)
-            cosine = sum(q * v for q, v in zip(query_vector, vector, strict=True)) if vector else 0.0
-            score = (max(cosine, 0.0) + score) / 2
-        if score > 0:
-            found.append(Found(thing=thing, score=round(score, 4)))
+    query_lexemes, *thing_lexemes = _lexemes(session, [query, *texts.values()])
+    meaning = _vectors(session, query, texts)
+    query_vector, vectors = meaning if meaning is not None else (None, {})
 
-    found.sort(key=lambda f: (-f.score, *order[f.thing.id]))
-    return SearchResult(found=found[:limit], by_meaning=meaning is not None)
+    candidates = [
+        Candidate(
+            thing_id=thing_id,
+            priority=priority,
+            title=title,
+            lexemes=lexemes,
+            vector=vectors.get(thing_id),
+        )
+        for (thing_id, priority, title), lexemes in zip(metadata, thing_lexemes, strict=True)
+    ]
+    ranked = rank(candidates, query_lexemes=query_lexemes, query_vector=query_vector, limit=limit)
+    return SearchResult(
+        found=[Found(thing=by_id[item.thing_id], score=item.score) for item in ranked],
+        by_meaning=meaning is not None,
+    )
