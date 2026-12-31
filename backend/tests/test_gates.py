@@ -508,13 +508,64 @@ def test_the_hardening_scan_sees_a_service_running_the_image(tmp_path):
     ]
 
 
-PIP_PACKAGE = re.compile(r"""\bpip3?\s+install\s+(?:--system\s+)?["']?([^\s"']+)""")
-EXACT_PIP_VERSION = re.compile(r".==\d+(?:\.\d+)+$")
+PIP_INSTALL = re.compile(r"\bpip3?\s+install\b([^\n&|;]*)")
+EXACT_PIP_VERSION = re.compile(r"[A-Za-z0-9][\w.-]*(?:\[[\w,.-]+\])?==\d+(?:\.\d+)+")
+
+
+def _pip_install_packages(directory: Path = WORKFLOWS) -> list[tuple[str, str]]:
+    packages: list[tuple[str, str]] = []
+    for name, run in _workflow_run_steps(directory):
+        script = re.sub(r"(?m)(?:^|[ \t])#[^\n]*", "", run).replace("\\\n", " ")
+        for args in PIP_INSTALL.findall(script):
+            packages.extend((name, token.strip("\"'")) for token in args.split() if token != "--system")
+    return packages
+
+
+def _unpinned_pip_installs(directory: Path = WORKFLOWS) -> list[str]:
+    return [
+        f"{name}:{package}"
+        for name, package in _pip_install_packages(directory)
+        if not EXACT_PIP_VERSION.fullmatch(package)
+    ]
 
 
 def test_every_pip_install_names_an_exact_version():
     """#1983: unpinned or ranged ``pip install`` specs resolve whatever PyPI serves that day."""
-    packages = [(name, package) for name, run in _workflow_run_steps() for package in PIP_PACKAGE.findall(run)]
-    assert packages, "found no pip installs to check"
-    offenders = [f"{name}:{package}" for name, package in packages if not EXACT_PIP_VERSION.search(package)]
+    assert _pip_install_packages(), "found no pip installs to check"
+    offenders = _unpinned_pip_installs()
     assert offenders == [], f"these steps install an unpinned Python package: {offenders}"
+
+
+def test_the_pip_pin_scan_sees_unpinned_and_ranged_packages(tmp_path):
+    (tmp_path / "w.yml").write_text(
+        "jobs:\n"
+        "  audit:\n"
+        "    steps:\n"
+        "      - name: Pinned\n"
+        '        run: uv pip install --system pip-audit==2.10.1 "pip==26.3.1" # keep pinned\n'
+        "      - name: First unpinned or ranged\n"
+        "        run: |\n"
+        "          # pip install ignored-comment\n"
+        "          uv pip install --system pip-audit\n"
+        '          uv pip install --system "pip>=26.1.2"\n'
+        "      - name: Second unpinned\n"
+        "        run: uv pip install --system pip-audit==2.10.1 some-tool\n"
+        "      - name: Second ranged\n"
+        '        run: uv pip install --system pip==26.3.1 "wheel>=0.1" "foo==1.*"\n'
+        "      - name: Continuation\n"
+        "        run: |\n"
+        "          uv pip install --system \\\n"
+        "            pip-audit==2.10.1 \\\n"
+        "            other-tool\n"
+        "      - name: Unsupported flag\n"
+        "        run: python3 -m pip install --no-cache-dir foo==1.0.0\n"
+    )
+    assert _unpinned_pip_installs(tmp_path) == [
+        "w.yml:First unpinned or ranged:pip-audit",
+        "w.yml:First unpinned or ranged:pip>=26.1.2",
+        "w.yml:Second unpinned:some-tool",
+        "w.yml:Second ranged:wheel>=0.1",
+        "w.yml:Second ranged:foo==1.*",
+        "w.yml:Continuation:other-tool",
+        "w.yml:Unsupported flag:--no-cache-dir",
+    ]
