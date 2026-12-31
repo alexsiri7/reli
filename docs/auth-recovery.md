@@ -242,7 +242,7 @@ Two readings of that table matter for the restore:
   survived the rebuild, and at the time of writing were read for a *second* grant as well:
   `gmail.readonly` + `calendar.readonly`, a refresh token minted once against a loopback redirect,
   which #1460 registered beside `GOOGLE_AUTH_REDIRECT_URI` on the one Web client. #1488 deleted
-  that grant and everything that read it, so sign-in (`openid email profile`, a browser redirect to
+  that grant and everything that read it, so sign-in (`openid email`, a browser redirect to
   `GOOGLE_AUTH_REDIRECT_URI`) is now the only thing on the client and there is nothing left to
   confuse it with when reading logs or the console.
 - **The current credentials are not in the owner's list.** `MCP_API_TOKEN` and `WEB_UI_PASSWORD`
