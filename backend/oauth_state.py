@@ -428,14 +428,19 @@ def revoke_refresh_token_family(session: Session, family_id: str) -> int:
     Deleting the rows also ends every access token minted under the family, on its next request,
     through :func:`refresh_family_is_live` (#1808), and forgets the family's account once no live
     token names it.
+
+    Repeats the delete until it removes no row: under READ COMMITTED a delete that waited on an
+    in-flight rotation's row lock has a snapshot predating the replacement row that rotation
+    committed, so a single delete would leave the replacement live.
     """
     table = McpRefreshTokenRecord.__table__  # type: ignore[attr-defined]
-    revoked = session.execute(
-        delete(McpRefreshTokenRecord).where(table.c.family_id == family_id).returning(table.c.refresh_token)
-    ).all()
+    statement = delete(McpRefreshTokenRecord).where(table.c.family_id == family_id).returning(table.c.refresh_token)
+    revoked = 0
+    while deleted := session.execute(statement).all():
+        revoked += len(deleted)
     _forget_orphaned_users(session)
     session.commit()
-    return len(revoked)
+    return revoked
 
 
 def refresh_family_is_live(session: Session, family_id: str) -> bool:

@@ -1474,6 +1474,45 @@ def test_a_replay_arriving_before_the_winner_stores_its_family_still_revokes(rac
     assert auth.is_revoked(auth.decode_jwt(won.json()["access_token"], audience="mcp")) is True
 
 
+def test_a_replayed_code_during_a_rotation_revokes_the_rotated_tokens(racing_client, session, monkeypatch):
+    """A replay whose delete waits on an in-flight rotation must also delete the replacement that
+    rotation commits before the replay returns."""
+    registered = _register(racing_client)
+    code = _seed_code(session, registered["client_id"], "verifier")
+    form = {"code": code, "client_id": registered["client_id"], "code_verifier": "verifier"}
+    first = _token(racing_client, **form).json()
+    rotation_consumed = threading.Event()
+    replay_blocked = threading.Event()
+    real_issue = mcp_oauth._issue_tokens
+
+    def slow_issue(db_session, *args, **kwargs):
+        rotation_consumed.set()
+        deadline = time.monotonic() + 15
+        while not is_blocking_another(db_session):
+            assert time.monotonic() < deadline, "the replay never waited on the rotation's refresh lock"
+            time.sleep(0.01)
+        replay_blocked.set()
+        return real_issue(db_session, *args, **kwargs)
+
+    monkeypatch.setattr(mcp_oauth, "_issue_tokens", slow_issue)
+
+    with ThreadPoolExecutor(2) as pool:
+        rotation = pool.submit(lambda: _refresh(racing_client, first["refresh_token"], registered["client_id"]))
+        assert rotation_consumed.wait(10)
+        replay = pool.submit(lambda: _token(racing_client, **form))
+        rotated = rotation.result(timeout=30)
+        replayed = replay.result(timeout=30)
+
+    monkeypatch.setattr(mcp_oauth, "_issue_tokens", real_issue)
+    assert replay_blocked.is_set()
+    assert rotated.status_code == 200
+    assert replayed.status_code == 400
+    assert replayed.json()["error"] == "invalid_grant"
+    assert auth.is_revoked(auth.decode_jwt(first["access_token"], audience="mcp")) is True
+    assert auth.is_revoked(auth.decode_jwt(rotated.json()["access_token"], audience="mcp")) is True
+    assert _refresh(racing_client, rotated.json()["refresh_token"], registered["client_id"]).status_code == 400
+
+
 def test_two_concurrent_redeems_of_one_refresh_token_yield_one_token_and_revoke_the_family(
     racing_client, session, monkeypatch
 ):
