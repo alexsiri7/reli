@@ -400,15 +400,7 @@ def google_sign_in(response: Response) -> SignInStart:
             },
         )
 
-    response.set_cookie(
-        WEB_FLOW_COOKIE,
-        state,
-        max_age=WEB_SIGN_IN_TTL_SECONDS,
-        path="/",
-        httponly=True,
-        samesite="lax",
-        secure=True,
-    )
+    set_host_cookie(response, WEB_FLOW_COOKIE, state, WEB_SIGN_IN_TTL_SECONDS)
     return SignInStart(auth_url=google_login.authorization_url(state, code_verifier))
 
 
@@ -492,7 +484,6 @@ def google_callback(
     built from it would otherwise sign whoever opened it in as the attacker (#1810) or send them to
     the attacker's redirect URI (#1701).
     """
-    # Not compare_digest: it raises on the non-ASCII state an attacker can put in the URL.
     with open_db_session() as session:
         web_flow = cleanup_and_pop(session, web_oauth_sessions, state)
         if web_flow is not None:
