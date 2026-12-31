@@ -219,6 +219,7 @@ def test_the_api_docs_are_404_in_a_deploy_and_served_locally(tmp_path, switch, e
         capture_output=True,
         text=True,
         check=True,
+        timeout=60,
     )
 
     assert probe.stdout.split() == expected
@@ -332,6 +333,7 @@ def test_log_level_below_info_reaches_only_the_backend_loggers(log_level, expect
         capture_output=True,
         text=True,
         check=True,
+        timeout=60,
     )
 
     assert probe.stdout.split() == [str(level) for level in expected]

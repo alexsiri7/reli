@@ -57,7 +57,7 @@ def _run(tmp_path: Path, stdout: str) -> subprocess.CompletedProcess:
     stub.chmod(0o755)
     env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
     script = _audit_with_exception(tmp_path)
-    return subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True)
+    return subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True, timeout=60)
 
 
 def test_it_audits_the_whole_tree_and_passes_on_the_recorded_advisory(tmp_path):
@@ -98,7 +98,7 @@ def test_the_committed_script_passes_a_clean_report(tmp_path):
     stub.write_text("#!/usr/bin/env bash\necho '{\"vulnerabilities\": {}}'\n")
     stub.chmod(0o755)
     env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
-    result = subprocess.run([sys.executable, str(AUDIT)], env=env, capture_output=True, text=True)
+    result = subprocess.run([sys.executable, str(AUDIT)], env=env, capture_output=True, text=True, timeout=60)
 
     assert result.returncode == 0, result.stderr
 
