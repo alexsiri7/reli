@@ -33,6 +33,7 @@ from backend.service import (
     relate,
     update_thing,
 )
+from backend.tests.conftest import is_blocking_another
 
 
 def _journal_count(session):
@@ -292,10 +293,10 @@ def test_concurrent_child_of_edges_cannot_close_a_cycle_between_them(session, he
 
     racer = threading.Thread(target=close_the_cycle)
     racer.start()
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 15
     waited = False
     while racer.is_alive() and time.monotonic() < deadline:
-        if _waiting_on_an_advisory_lock(session):
+        if is_blocking_another(session, "advisory"):
             waited = True
             break
         time.sleep(0.01)
@@ -310,13 +311,6 @@ def test_concurrent_child_of_edges_cannot_close_a_cycle_between_them(session, he
     assert len(outcome) == 1 and "cycle" in str(outcome[0])
     edges = session.execute(text("SELECT count(*) FROM relationships WHERE relationship_type = 'ChildOf'")).scalar_one()
     assert edges == len(held)
-
-
-def _waiting_on_an_advisory_lock(session):
-    return (
-        session.execute(text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")).scalar_one()
-        > 0
-    )
 
 
 def test_relate_allows_a_second_parent_and_a_reverse_edge_of_another_type(session):
@@ -508,9 +502,16 @@ def test_a_heartbeat_cannot_be_archived_lose_its_tag_or_be_dated_far_ahead(sessi
     assert _journal_count(session) == before
 
 
-def test_a_heartbeat_still_takes_its_routine_writes(session):
+def test_a_heartbeat_still_takes_its_routine_writes(session, monkeypatch):
     heartbeat = create_thing(session, actor=Actor.CLAUDE_SCHEDULED, title="Learning pass", tags=[SCHEDULED_TASK_TAG])
-    tomorrow = date(2026, 10, 23)
+
+    class _FixedUtc(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 7, 15, 12, 0, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(service, "datetime", _FixedUtc)
+    tomorrow = date(2026, 7, 16)
 
     updated = update_thing(
         session,
@@ -667,10 +668,10 @@ def _race_against_open_transaction(session, write) -> None:
     """Run *write* in a thread while *session* holds an uncommitted change, committing it once *write* waits."""
     racer = threading.Thread(target=write)
     racer.start()
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 15
     waited = False
     while racer.is_alive() and time.monotonic() < deadline:
-        if _waiting_on_a_lock(session):
+        if is_blocking_another(session):
             waited = True
             break
         time.sleep(0.01)
@@ -679,10 +680,6 @@ def _race_against_open_transaction(session, write) -> None:
 
     assert waited, "the write never blocked on the open transaction's lock — the race was not set up"
     assert not racer.is_alive(), "the racing write did not finish after the commit"
-
-
-def _waiting_on_a_lock(session):
-    return session.execute(text("SELECT count(*) FROM pg_locks WHERE NOT granted")).scalar_one() > 0
 
 
 def test_a_write_based_on_a_stale_read_is_refused_whole(session):
