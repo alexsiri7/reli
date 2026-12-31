@@ -14,6 +14,8 @@ from backend.db_models import (
     INTERNAL_TAGS,
     NEW_TAG,
     OBSERVATION_TAG,
+    PREFERENCE_TAG,
+    REJECTED_TAG,
     SCHEDULED_TASK_TAG,
     RelationshipType,
 )
@@ -27,11 +29,14 @@ from backend.thing_rules import (
     HeartbeatProtected,
     InvalidEdge,
     PreferenceNotRecordable,
+    Refused,
+    RejectionProtected,
     backfill_defaults,
     capture_defaults,
     check_edge_shape,
     check_evidence_source,
     check_heartbeat_kept,
+    check_rejection_kept,
     check_thing_fields,
     default_checkin_date,
     has_recordable_scope,
@@ -61,9 +66,15 @@ def test_mapping_size_counts_bytes_not_characters():
         check_thing_fields(notes={"k": "é" * (MAX_MAPPING_BYTES // 2)})
 
 
+@pytest.mark.parametrize("url", ["javascript:alert(1)", "/relative", "https:no-host"])
+def test_a_non_http_url_is_refused(url):
+    with pytest.raises(Refused, match="http or https"):
+        check_thing_fields(urls={"link": url})
+
+
 @pytest.mark.parametrize("priority", [float("nan"), float("inf"), float("-inf")])
 def test_a_non_finite_priority_is_refused(priority):
-    with pytest.raises(ValueError, match="finite"):
+    with pytest.raises(Refused, match="finite"):
         check_thing_fields(priority=priority)
 
 
@@ -154,6 +165,21 @@ def test_a_heartbeat_takes_its_routine_writes():
 
 def test_a_thing_that_is_not_a_heartbeat_may_be_archived_and_retagged():
     check_heartbeat_kept(THING, ["#Project"], [], False)
+
+
+# --- Rejections ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("new_tags", [[PREFERENCE_TAG], []])
+def test_a_rejected_preference_cannot_lose_its_tag(new_tags):
+    with pytest.raises(RejectionProtected, match=re.escape(REJECTED_TAG)):
+        check_rejection_kept(THING, [PREFERENCE_TAG, REJECTED_TAG], new_tags)
+
+
+def test_a_rejected_preference_takes_writes_that_keep_or_omit_its_tags():
+    check_rejection_kept(THING, [PREFERENCE_TAG, REJECTED_TAG], [PREFERENCE_TAG, REJECTED_TAG, "#Kept"])
+    check_rejection_kept(THING, [PREFERENCE_TAG, REJECTED_TAG], None)
+    check_rejection_kept(THING, [PREFERENCE_TAG], [])
 
 
 # --- Edges -----------------------------------------------------------------

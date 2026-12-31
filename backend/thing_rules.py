@@ -109,7 +109,7 @@ def _check_urls(urls: Mapping[str, str] | None) -> None:
         except ValueError:
             parts = None
         if parts is None or parts.scheme not in ("http", "https") or not parts.netloc:
-            raise ValueError(f"urls[{name!r}] must be an absolute http or https URL with a host, not {url!r}")
+            raise Refused(f"urls[{name!r}] must be an absolute http or https URL with a host, not {url!r}")
 
 
 def check_thing_fields(
@@ -134,7 +134,7 @@ def check_thing_fields(
             check_text("tag", tag, MAX_TAG_CHARS)
     # NaN and infinity sort unpredictably in every priority-ordered listing, and Postgres stores both.
     if priority is not None and not math.isfinite(priority):
-        raise ValueError(f"priority must be a finite number, not {priority}")
+        raise Refused(f"priority must be a finite number, not {priority}")
 
 
 # --- Captures (#1516) ------------------------------------------------------------
@@ -275,7 +275,7 @@ def has_recordable_scope(notes: Mapping[str, str]) -> bool:
 
 
 def normalise_preference(title: str, scope: str, evidence_ids: Iterable[uuid.UUID]) -> tuple[str, list[uuid.UUID]]:
-    """The scope and evidence a preference is recorded with, or ``ValueError`` if it is not recordable.
+    """The scope and evidence a preference is recorded with, or :class:`PreferenceNotRecordable`.
 
     Evidence is required: a preference nobody can trace back to specific moments is the confidence
     float this design exists to avoid. The same evidence given twice counts once, because strength
