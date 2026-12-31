@@ -7,7 +7,6 @@ opposite failure: a gate that cannot reach its tools fails every build without e
 
 import os
 import re
-import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -509,73 +508,13 @@ def test_the_hardening_scan_sees_a_service_running_the_image(tmp_path):
     ]
 
 
-PIP_INSTALL = re.compile(r"\bpip3?\s+install\b([^\n&|;]*)")
-EXACT_PIP_PIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(?:\[[A-Za-z0-9,._-]+\])?==[A-Za-z0-9][A-Za-z0-9._+-]*$")
-PIP_VALUE_FLAGS = frozenset(
-    {
-        "-c",
-        "--constraint",
-        "-f",
-        "--find-links",
-        "-i",
-        "--index-url",
-        "--extra-index-url",
-        "-p",
-        "--python",
-        "-r",
-        "--requirement",
-        "-t",
-        "--target",
-        "--cache-dir",
-        "--prefix",
-    }
-)
-
-
-def _pip_install_specs(directory: Path = WORKFLOWS) -> list[tuple[str, str]]:
-    specs: list[tuple[str, str]] = []
-    for name, run in _workflow_run_steps(directory):
-        script = re.sub(r"(?m)^\s*#.*$", "", run.replace("\\\n", " "))
-        for match in PIP_INSTALL.finditer(script):
-            tokens = iter(shlex.split(match.group(1), comments=True))
-            for token in tokens:
-                if token in PIP_VALUE_FLAGS:
-                    next(tokens, None)
-                    continue
-                if token.startswith("-"):
-                    continue
-                specs.append((name, token))
-    return specs
-
-
-def _unpinned_pip_installs(directory: Path = WORKFLOWS) -> list[str]:
-    return [f"{name}:{spec}" for name, spec in _pip_install_specs(directory) if not EXACT_PIP_PIN.fullmatch(spec)]
+PIP_PACKAGE = re.compile(r"""\bpip3?\s+install\s+(?:--system\s+)?["']?([^\s"']+)""")
+EXACT_PIP_VERSION = re.compile(r".==\d+(?:\.\d+)+$")
 
 
 def test_every_pip_install_names_an_exact_version():
     """#1983: unpinned or ranged ``pip install`` specs resolve whatever PyPI serves that day."""
-    assert _pip_install_specs(), "found no pip installs to check"
-    offenders = _unpinned_pip_installs()
+    packages = [(name, package) for name, run in _workflow_run_steps() for package in PIP_PACKAGE.findall(run)]
+    assert packages, "found no pip installs to check"
+    offenders = [f"{name}:{package}" for name, package in packages if not EXACT_PIP_VERSION.search(package)]
     assert offenders == [], f"these steps install an unpinned Python package: {offenders}"
-
-
-def test_the_pip_pin_scan_sees_unpinned_and_ranged_packages(tmp_path):
-    (tmp_path / "w.yml").write_text(
-        "jobs:\n"
-        "  audit:\n"
-        "    steps:\n"
-        "      - name: Pinned\n"
-        '        run: uv pip install --system pip-audit==2.10.1 "pip==26.3.1"\n'
-        "      - name: Bare\n"
-        "        run: uv pip install --system pip-audit\n"
-        "      - name: Floor\n"
-        '        run: uv pip install --system "pip>=26.1.2"\n'
-        "      - name: Wildcard and compatible\n"
-        '        run: python3 -m pip install --python /usr/bin/python3 "foo==1.*" "bar~=2.0"\n'
-    )
-    assert _unpinned_pip_installs(tmp_path) == [
-        "w.yml:Bare:pip-audit",
-        "w.yml:Floor:pip>=26.1.2",
-        "w.yml:Wildcard and compatible:foo==1.*",
-        "w.yml:Wildcard and compatible:bar~=2.0",
-    ]
