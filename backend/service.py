@@ -51,6 +51,7 @@ from .thing_rules import (
     check_edge_shape,
     check_evidence_source,
     check_heartbeat_kept,
+    check_rejection_edge_kept,
     check_rejection_kept,
     check_text,
     check_thing_fields,
@@ -296,7 +297,7 @@ def update_thing(
                 "based on; read it again and reapply the change"
             )
     check_heartbeat_kept(thing.id, thing.tags, tags, active, checkin_date, now=datetime.now(UTC))
-    check_rejection_kept(thing.id, thing.tags, tags)
+    check_rejection_kept(thing.id, thing.tags, tags, thing.notes, notes)
     before = _snapshot(thing)
 
     updates = {
@@ -541,10 +542,22 @@ def _delete_relationship(session: Session, *, actor: Actor, relationship: Relati
 
 
 def unrelate(session: Session, *, actor: Actor, relationship_id: uuid.UUID) -> None:
-    """Remove a relationship and journal it as one ``unrelate`` entry with no ``after``."""
+    """Remove a relationship and journal it as one ``unrelate`` entry with no ``after``.
+
+    Refuses removing the ``#User`` anchor edge or an ``EvidenceFor`` edge on a rejected preference
+    (:class:`RejectionProtected`), writing nothing. Locks the target Thing first so a concurrent
+    :func:`reject_preference` cannot land in between.
+    """
     relationship = session.get(RelationshipRecord, relationship_id)
     if relationship is None:
         raise ThingNotFound(f"no relationship with id {relationship_id}")
+    target = _require_thing(session, relationship.target_thing_id, lock=True)
+    check_rejection_edge_kept(
+        relationship.source_thing_id,
+        relationship.target_thing_id,
+        relationship.relationship_type,
+        target.tags,
+    )
 
     _delete_relationship(session, actor=actor, relationship=relationship)
     session.commit()
