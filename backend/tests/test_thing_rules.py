@@ -158,6 +158,12 @@ def test_a_heartbeat_cannot_be_archived_or_lose_its_tag(new_tags, active, refusa
         check_heartbeat_kept(THING, [SCHEDULED_TASK_TAG], new_tags, active)
 
 
+def test_a_heartbeat_checkin_date_is_at_most_two_days_ahead():
+    check_heartbeat_kept(THING, [SCHEDULED_TASK_TAG], None, None, date(2026, 9, 12), now=NOW)
+    with pytest.raises(HeartbeatProtected, match="cannot be later"):
+        check_heartbeat_kept(THING, [SCHEDULED_TASK_TAG], None, None, date(2026, 9, 13), now=NOW)
+
+
 def test_a_heartbeat_takes_its_routine_writes():
     check_heartbeat_kept(THING, [SCHEDULED_TASK_TAG], [SCHEDULED_TASK_TAG, "#Kept"], True)
     check_heartbeat_kept(THING, [SCHEDULED_TASK_TAG], None, None)
