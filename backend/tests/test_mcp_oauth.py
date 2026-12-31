@@ -60,6 +60,7 @@ def sign_in_settings(monkeypatch):
     monkeypatch.setattr(settings, "GOOGLE_CLIENT_SECRET", "s3cret-client-secret")
     monkeypatch.setattr(settings, "GOOGLE_AUTH_REDIRECT_URI", f"{BASE_URL}/api/auth/google/callback")
     monkeypatch.setattr(settings, "RELI_BASE_URL", "")
+    monkeypatch.setattr(settings, "ALLOWED_REDIRECT_HOSTS", "")
 
 
 @pytest.fixture()
@@ -345,6 +346,34 @@ def test_register_refuses_an_unsafe_redirect_whatever_its_position(client, redir
 
     assert response.status_code == 400
     assert "redirect_uri must use https" in response.json()["detail"]
+
+
+def test_register_accepts_a_listed_redirect_host(client, monkeypatch):
+    monkeypatch.setattr(settings, "ALLOWED_REDIRECT_HOSTS", "claude.ai")
+
+    response = client.post("/oauth/register", json={"redirect_uris": ["https://claude.ai/api/mcp/auth_callback"]})
+
+    assert response.status_code == 201
+
+
+@pytest.mark.parametrize(
+    "redirect_uris",
+    [
+        ["https://claude.ai.attacker.example/cb"],
+        ["https://sub.claude.ai/cb"],
+        ["http://localhost:3000/cb"],
+        ["https://claude.ai/api/mcp/auth_callback", "https://other.example.test/cb"],
+    ],
+    ids=["prefix-spoof", "subdomain", "loopback-unlisted", "mixed"],
+)
+def test_register_refuses_an_unlisted_redirect_host_and_stores_nothing(client, session, monkeypatch, redirect_uris):
+    monkeypatch.setattr(settings, "ALLOWED_REDIRECT_HOSTS", "claude.ai")
+
+    response = client.post("/oauth/register", json={"redirect_uris": redirect_uris})
+
+    assert response.status_code == 400
+    assert "ALLOWED_REDIRECT_HOSTS" in response.json()["detail"]
+    assert session.exec(select(func.count()).select_from(McpRegisteredClientRecord)).one() == 0
 
 
 @pytest.mark.parametrize(
@@ -855,6 +884,31 @@ def test_authorize_refuses_a_redirect_uri_registered_before_the_check_tightened(
 
     assert response.status_code == 400
     assert "server_state" not in response.text
+
+
+def test_authorize_refuses_a_client_registered_before_allowed_redirect_hosts_was_set(client, session, monkeypatch):
+    registered = _register(client, redirect_uris=[CLIENT_REDIRECT])
+    monkeypatch.setattr(settings, "ALLOWED_REDIRECT_HOSTS", "claude.ai")
+
+    response = _authorize(client, registered["client_id"], redirect_uri=CLIENT_REDIRECT)
+
+    assert response.status_code == 400
+    assert "ALLOWED_REDIRECT_HOSTS" in response.json()["detail"]
+    assert "server_state" not in response.text
+    assert "location" not in response.headers
+    assert session.exec(select(func.count()).select_from(mcp_oauth_sessions.model)).one() == 0
+
+
+def test_refresh_family_issued_before_allowed_redirect_hosts_still_rotates(client, session, monkeypatch):
+    registered = _register(client, redirect_uris=[CLIENT_REDIRECT])
+    code = _seed_code(session, registered["client_id"], "verifier")
+    issued = _token(client, code=code, client_id=registered["client_id"], code_verifier="verifier").json()
+
+    monkeypatch.setattr(settings, "ALLOWED_REDIRECT_HOSTS", "claude.ai")
+    rotated = _refresh(client, issued["refresh_token"], registered["client_id"])
+
+    assert rotated.status_code == 200, rotated.text
+    assert rotated.json()["refresh_token"] != issued["refresh_token"]
 
 
 def test_authorize_logs_a_bounded_prefix_of_a_stored_unsafe_redirect_uri(client, session, caplog):

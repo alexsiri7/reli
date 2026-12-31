@@ -187,6 +187,15 @@ boot. A `SECRET_KEY` shorter than 32 bytes counts as empty (#1534): a key that s
 brute-forceable tokens, so it closes the sign-in rather than opening it. **Empty `ALLOWED_EMAILS`
 admits nobody.**
 
+`ALLOWED_REDIRECT_HOSTS` is an optional companion setting: comma-separated bare hostnames permitted
+to receive an OAuth authorization code. Empty leaves registration open to any `https` host (and
+loopback) so existing connectors keep working unchanged. Once set, exact host matching applies at
+both `/oauth/register` and `/oauth/authorize` (loopback hosts such as `localhost` and `127.0.0.1`
+must be listed too if used), and a malformed value fails the boot. Setting it does not end refresh
+families already issued — revoke one with the `DELETE FROM mcp_refresh_tokens` command below. Like
+the other deploy settings, setting it on a deploy is a human step that agents cannot perform or
+verify; do not claim it is done.
+
 **Revoking a connector.** Removing an address from `ALLOWED_EMAILS` is checked again whenever a
 credential is presented, not just at the Google callback (#1693): `web_session` refuses a session
 cookie and the `/mcp` bearer check refuses an access token whose email has left the list, so a live
@@ -230,7 +239,10 @@ done:
 1. Set the settings on the deploy: `SECRET_KEY` to at least 32 random bytes
    (`python -c "import secrets; print(secrets.token_urlsafe(48))"`), a different one on
    each environment (#1697), `ALLOWED_EMAILS` to the owner's Google address,
-   `GOOGLE_AUTH_REDIRECT_URI` to `https://<host>/api/auth/google/callback`.
+   `GOOGLE_AUTH_REDIRECT_URI` to `https://<host>/api/auth/google/callback`, and optionally
+   `ALLOWED_REDIRECT_HOSTS` to restrict which redirect hosts may receive an authorization code
+   (e.g. `claude.ai,claude.com`, plus `localhost,127.0.0.1` if a local client such as Claude Code
+   connects).
    #1448 found `SECRET_KEY`, `ALLOWED_EMAILS` and `GOOGLE_AUTH_REDIRECT_URI` still set on Railway
    from before the rebuild; a human checks the values, in particular that the redirect URI's path
    is exactly this one.
