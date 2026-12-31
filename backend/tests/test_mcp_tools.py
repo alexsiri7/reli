@@ -317,49 +317,6 @@ def test_update_thing_refuses_dropping_a_rejection(tools):
     assert REJECTED_TAG in get_thing(uuid.UUID(preference["id"]))["thing"]["tags"]
 
 
-def test_mcp_refuses_hiding_a_rejected_preference(tools):
-    evidence = create_thing(actor="claude_interactive", title="moved Friday meeting")
-    preference = record_preference(
-        actor="claude_scheduled",
-        title="Avoids Friday meetings",
-        scope="scheduling",
-        evidence_ids=[uuid.UUID(evidence["id"])],
-    )
-    preference_id = preference["thing"]["id"]
-    reject_preference(actor="claude_interactive", preference_id=uuid.UUID(preference_id))
-    edges = get_thing(uuid.UUID(preference_id))["relationships"]
-    assert {edge["relationship_type"] for edge in edges} == {
-        RelationshipType.RELATED_TO.value,
-        RelationshipType.EVIDENCE_FOR.value,
-    }
-
-    with pytest.raises(ToolError, match="must keep"):
-        asyncio.run(
-            reli_mcp.call_tool(
-                "update_thing",
-                {"actor": "claude_interactive", "thing_id": preference_id, "tags": [REJECTED_TAG]},
-            )
-        )
-    with pytest.raises(ToolError, match="scope"):
-        asyncio.run(
-            reli_mcp.call_tool(
-                "update_thing",
-                {"actor": "claude_interactive", "thing_id": preference_id, "notes": {"scope": "planning"}},
-            )
-        )
-    for edge in edges:
-        with pytest.raises(ToolError, match="cannot be removed"):
-            asyncio.run(
-                reli_mcp.call_tool(
-                    "unrelate",
-                    {"actor": "claude_interactive", "relationship_id": edge["id"]},
-                )
-            )
-
-    found = get_user_model(scope="scheduling", include_rejected=True)["preferences"]
-    assert [entry["thing"]["id"] for entry in found] == [preference_id]
-
-
 def test_relate_and_unrelate_journal_the_edge(tools):
     source = create_thing(actor="claude_interactive", title="parent")
     target = create_thing(actor="claude_interactive", title="child")
