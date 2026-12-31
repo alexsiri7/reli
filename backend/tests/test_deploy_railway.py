@@ -237,11 +237,13 @@ def test_ci_never_deletes_published_images():
 def test_ci_signs_the_digest_it_pushed():
     """Every deploy refuses an unsigned image, so a sign step dropped, or signing the tag rather
     than the pushed digest, stops the pipeline rather than weakening it."""
-    build = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]["build"]
-    steps = {step.get("name"): step for step in build["steps"]}
+    publish = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]["publish"]
+    steps = {step.get("name"): step for step in publish["steps"]}
 
-    assert build["permissions"]["id-token"] == "write"
+    assert publish["permissions"]["packages"] == "write"
+    assert publish["permissions"]["id-token"] == "write"
     assert steps["Build and push image"]["id"] == "push"
+    assert steps["Build and push image"]["with"]["push"] is True
     assert steps["Sign image"]["run"] == 'cosign sign --yes "ghcr.io/alexsiri7/reli@${DIGEST}"'
     assert steps["Sign image"]["env"]["DIGEST"] == "${{ steps.push.outputs.digest }}"
 
