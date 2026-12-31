@@ -8,7 +8,7 @@ Reli holds one person's whole life and is reachable from the public internet, so
 
 ### Requirement: Google sign-in is the only way in
 
-Every route that serves graph data — the web view's data routes and the MCP endpoint — SHALL admit a request only on a credential minted after a Google sign-in by an allowlisted account. There SHALL be no password, no shared bearer token and no other credential. The sign-in SHALL request only the openid, email and profile scopes.
+Every route that serves graph data — the web view's data routes and the MCP endpoint — SHALL admit a request only on a credential minted after a Google sign-in by an allowlisted account. There SHALL be no password, no shared bearer token and no other credential. The sign-in SHALL request only the openid and email scopes.
 
 #### Scenario: A shared token is presented
 - GIVEN a request to the MCP endpoint carrying a static token
