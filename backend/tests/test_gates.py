@@ -32,6 +32,7 @@ PINNED_ACTION = re.compile(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}")
 NPX_PACKAGE = re.compile(r"\bnpx\s+(?:-\S+\s+)*(\S+)")
 EXACT_VERSION = re.compile(r".@\d+\.\d+\.\d+$")
 DIGEST_PINNED = re.compile(r"\S+@sha256:[0-9a-f]{64}")
+RELI_IMAGE = "ghcr.io/alexsiri7/reli"
 FRONTEND_AUDITS = ("npm audit --omit=dev", "python3 ../scripts/npm_audit.py")
 
 # What `gates.sh` needs on PATH before it reaches a stage. Every venv tool goes through
@@ -202,7 +203,19 @@ def test_the_pin_scan_sees_an_action_used_by_its_tag(tmp_path):
     ]
 
 
-def _unpinned_images(dockerfile: Path = REPO_ROOT / "Dockerfile", directory: Path = WORKFLOWS) -> list[str]:
+def _compose_files(directory: Path = REPO_ROOT) -> list[Path]:
+    return sorted(directory.glob("docker-compose*.yml"))
+
+
+def _is_reli_image(image: str) -> bool:
+    return re.split("[:@]", image)[0] == RELI_IMAGE
+
+
+def _unpinned_images(
+    dockerfile: Path = REPO_ROOT / "Dockerfile",
+    directory: Path = WORKFLOWS,
+    compose_directory: Path = REPO_ROOT,
+) -> list[str]:
     offenders: list[str] = []
     stages: set[str] = set()
     for line in dockerfile.read_text().splitlines():
@@ -225,12 +238,19 @@ def _unpinned_images(dockerfile: Path = REPO_ROOT / "Dockerfile", directory: Pat
             images = [container.get("image") if isinstance(container, dict) else container]
             images += [service.get("image") for service in job.get("services", {}).values()]
             offenders += [f"{workflow.name}:{i}" for i in images if i and not DIGEST_PINNED.fullmatch(i)]
+    for compose_file in _compose_files(compose_directory):
+        for service in yaml.safe_load(compose_file.read_text())["services"].values():
+            service_image = service.get("image", "")
+            # Reli's own image is selected via ${RELI_IMAGE_TAG:-latest}; only third-party images
+            # are pinned in compose files here (#1984).
+            if service_image and not _is_reli_image(service_image) and not DIGEST_PINNED.fullmatch(service_image):
+                offenders.append(f"{compose_file.name}:{service_image}")
     return offenders
 
 
 def test_every_image_is_pinned_to_a_digest():
-    """#1814: a tag can be repointed to other content without the Dockerfile or workflow changing; a
-    digest cannot."""
+    """#1814/#1984: a tag can be repointed to other content without the Dockerfile, workflow, or
+    compose file changing; a digest cannot."""
     offenders = _unpinned_images()
     assert offenders == [], f"these images are pulled by a movable tag: {offenders}"
 
@@ -252,30 +272,43 @@ def test_the_image_pin_scan_sees_an_image_used_by_its_tag(tmp_path):
         f"  y:\n    container:\n      image: mcr.microsoft.com/playwright:v1@{digest}\n"
         "    services:\n      db:\n        image: postgres:16-alpine\n"
     )
-    assert _unpinned_images(tmp_path / "Dockerfile", workflows) == [
+    (tmp_path / "docker-compose.yml").write_text(
+        "services:\n"
+        "  app:\n    image: ghcr.io/alexsiri7/reli:${RELI_IMAGE_TAG:-latest}\n"
+        "  built:\n    build: .\n"
+        f"  pinned:\n    image: postgres:16-alpine@{digest}\n"
+        "  unpinned:\n    image: postgres:16-alpine\n"
+        "  lookalike:\n    image: ghcr.io/alexsiri7/reli-docs:latest\n"
+    )
+    (tmp_path / "docker-compose.staging.yml").write_text("services:\n  cache:\n    image: redis:7-alpine\n")
+    assert _unpinned_images(tmp_path / "Dockerfile", workflows, tmp_path) == [
         "Dockerfile:node:22-slim",
         "Dockerfile:ghcr.io/x/y:1",
         "Dockerfile:debian:12",
         "w.yml:mcr.microsoft.com/playwright:v1",
         "w.yml:postgres:16-alpine",
+        "docker-compose.staging.yml:redis:7-alpine",
+        "docker-compose.yml:postgres:16-alpine",
+        "docker-compose.yml:ghcr.io/alexsiri7/reli-docs:latest",
     ]
 
 
-def test_dependabot_moves_the_pinned_base_images():
-    """#1203/#1814: the digests above only receive security patches if something moves them."""
+@pytest.mark.parametrize("ecosystem", ["docker", "docker-compose"])
+def test_dependabot_moves_the_pinned_base_images(ecosystem):
+    """#1203/#1814/#1984: the digests above only receive security patches if something moves them."""
     updates = yaml.safe_load(DEPENDABOT.read_text())["updates"]
-    docker = [u for u in updates if u["package-ecosystem"] == "docker"]
-    assert "/" in {u["directory"] for u in docker}
+    entries = [u for u in updates if u["package-ecosystem"] == ecosystem]
+    assert "/" in {u["directory"] for u in entries}
     # A limit of 0 is Dependabot's switch for pausing an ecosystem's version updates outright.
-    assert all(u.get("open-pull-requests-limit") != 0 for u in docker)
+    assert all(u.get("open-pull-requests-limit") != 0 for u in entries)
     # A rule without update-types ignores every update to the images it names.
     blocking = [
         rule
-        for u in docker
+        for u in entries
         for rule in u.get("ignore", [])
         if "version-update:semver-patch" in rule.get("update-types", ["version-update:semver-patch"])
     ]
-    assert blocking == [], f"these ignore rules stop a patched base from landing: {blocking}"
+    assert blocking == [], f"these ignore rules stop a patched image from landing: {blocking}"
 
 
 def test_the_snapshot_command_names_the_image_ci_renders_in():
@@ -454,10 +487,9 @@ def _unhardened_image_services(directory: Path = REPO_ROOT) -> list[str]:
     """Compose services that run Reli's image — pulled by name or built from this repository — and
     keep a Linux capability, may gain privileges, or can write their root filesystem."""
     offenders: list[str] = []
-    for compose_file in sorted(directory.glob("docker-compose*.yml")):
+    for compose_file in _compose_files(directory):
         for name, service in yaml.safe_load(compose_file.read_text())["services"].items():
-            repository = re.split("[:@]", service.get("image", ""))[0]
-            runs_the_image = "build" in service or repository == "ghcr.io/alexsiri7/reli"
+            runs_the_image = "build" in service or _is_reli_image(service.get("image", ""))
             hardened = (
                 service.get("cap_drop") == ["ALL"]
                 and "cap_add" not in service
