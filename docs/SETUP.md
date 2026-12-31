@@ -153,8 +153,10 @@ environment — never hard-code one.
 2. **Test** — pytest with coverage ≥ 70%, against a testcontainers Postgres
 3. **Frontend** — `npm run lint`, `typecheck`, `build` and the Playwright screenshot tests, inside
    the pinned Playwright container the snapshots were generated in
-4. **Build Docker image** — on `main`, pushed to GHCR as `:<sha>` and `:latest`, keeping the last
-   three SHA tags
+4. **Build Docker image** — builds the image without pushing (read-only permissions)
+
+On a push to `main` only, **Publish Docker image** runs after **Build Docker image** to push the
+image to GHCR as `:<sha>` and `:latest` and sign the pushed digest with `cosign`.
 
 Two more jobs, **Python dependency audit** and **Frontend dependency audit**, run `pip-audit` and
 `npm audit` against the committed lockfiles, on every push and pull request and weekly on `main`. A

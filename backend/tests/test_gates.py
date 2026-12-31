@@ -318,18 +318,6 @@ def test_the_deploy_runs_only_off_a_push_to_this_repositorys_main():
     )
 
 
-def _triggers_on_pull_request(document: dict) -> bool:
-    # PyYAML reads the bare key ``on`` as the boolean True.
-    triggers = document.get(True)
-    if isinstance(triggers, str):
-        return triggers == "pull_request"
-    if isinstance(triggers, list):
-        return "pull_request" in triggers
-    if isinstance(triggers, dict):
-        return "pull_request" in triggers
-    return False
-
-
 def _has_write_permission(permissions: object) -> bool:
     if permissions == "write-all":
         return True
@@ -344,7 +332,8 @@ def _pull_request_write_jobs(directory: Path = WORKFLOWS) -> list[str]:
     offenders: list[str] = []
     for workflow in sorted(workflows):
         document = yaml.safe_load(workflow.read_text())
-        if not _triggers_on_pull_request(document):
+        # PyYAML reads the bare key ``on`` as the boolean True.
+        if "pull_request" not in (document.get(True) or ()):
             continue
         default_perms = document.get("permissions", {})
         for name, job in document["jobs"].items():
@@ -467,6 +456,21 @@ def test_a_dispatched_ci_run_builds_the_image_without_publishing_it():
     assert publish_steps["Sign image"].get("if") is None
 
 
+def test_the_verified_and_published_image_builds_match():
+    """#1982: ``build`` verifies PRs and ``publish`` pushes on ``main``; their build declarations
+    must stay identical apart from ``push`` and ``tags`` so PRs test the image that ships."""
+    ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())
+    build_steps = {step["name"]: step for step in ci["jobs"]["build"]["steps"] if "name" in step}
+    publish_steps = {step["name"]: step for step in ci["jobs"]["publish"]["steps"] if "name" in step}
+    build_step = build_steps["Build image"]
+    publish_step = publish_steps["Build and push image"]
+
+    assert publish_step["uses"] == build_step["uses"]
+    assert {k: v for k, v in publish_step["with"].items() if k not in ("push", "tags")} == {
+        k: v for k, v in build_step["with"].items() if k != "push"
+    }
+
+
 def test_the_graph_read_scan_tells_a_deploy_route_from_a_repository_path(tmp_path):
     """Without the negatives the scan would fail on any workflow that merely names ``backend/api.py``."""
     (tmp_path / "reads.yml").write_text('jobs:\n  x:\n    steps:\n      - run: curl "$URL/api/things"\n')
@@ -571,7 +575,7 @@ def test_every_image_build_pulls_its_base_rather_than_trusting_the_cache():
         for step in job.get("steps", [])
         if "docker/build-push-action@" in step.get("uses", "")
     ]
-    assert len(builds) >= 2, f"expected both build and publish image builds, found {[name for name, _ in builds]}"
+    assert builds, "found no image build to check"
     assert [name for name, step in builds if (step.get("with") or {}).get("pull") is not True] == []
 
 
