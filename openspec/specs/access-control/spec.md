@@ -49,6 +49,11 @@ The MCP endpoint SHALL be protected by an OAuth 2.1 authorization server that a 
 - WHEN the token is next presented
 - THEN the request is refused with 401 and the detail says to refresh or re-authorise
 
+#### Scenario: Family revoked for a connector without the refresh grant
+- GIVEN an unexpired access token of a connector that did not register the refresh grant
+- WHEN its family's rows are deleted and the token is next presented
+- THEN the request is refused with 401 and says to re-authorise
+
 ### Requirement: The web view signs in with a session cookie
 
 Opening the web view SHALL present Google sign-in. A successful sign-in SHALL set a secure, http-only, host-bound session cookie valid for seven days and return to the view; the view SHALL offer a "who am I" probe and sign-out. A refusal SHALL never trigger a browser credential prompt.
