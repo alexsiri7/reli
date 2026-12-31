@@ -33,6 +33,7 @@ NPX_PACKAGE = re.compile(r"\bnpx\s+(?:-\S+\s+)*(\S+)")
 EXACT_VERSION = re.compile(r".@\d+\.\d+\.\d+$")
 DIGEST_PINNED = re.compile(r"\S+@sha256:[0-9a-f]{64}")
 FRONTEND_AUDITS = ("npm audit --omit=dev", "python3 ../scripts/npm_audit.py")
+PUBLISH_ONLY = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
 
 # What `gates.sh` needs on PATH before it reaches a stage. Every venv tool goes through
 # `uv run`, because CI never activates the venv.
@@ -317,22 +318,153 @@ def test_the_deploy_runs_only_off_a_push_to_this_repositorys_main():
     )
 
 
+def _triggers_on_pull_request(document: dict) -> bool:
+    # PyYAML reads the bare key ``on`` as the boolean True.
+    triggers = document.get(True)
+    if isinstance(triggers, str):
+        return triggers == "pull_request"
+    if isinstance(triggers, list):
+        return "pull_request" in triggers
+    if isinstance(triggers, dict):
+        return "pull_request" in triggers
+    return False
+
+
+def _has_write_permission(permissions: object) -> bool:
+    if permissions == "write-all":
+        return True
+    if isinstance(permissions, dict):
+        return any(level == "write" for level in permissions.values())
+    return False
+
+
+def _pull_request_write_jobs(directory: Path = WORKFLOWS) -> list[str]:
+    """Jobs in a ``pull_request`` workflow that hold write permissions without a push-to-main gate."""
+    workflows = (p for p in directory.iterdir() if p.suffix in (".yml", ".yaml"))
+    offenders: list[str] = []
+    for workflow in sorted(workflows):
+        document = yaml.safe_load(workflow.read_text())
+        if not _triggers_on_pull_request(document):
+            continue
+        default_perms = document.get("permissions", {})
+        for name, job in document["jobs"].items():
+            perms = job.get("permissions", default_perms)
+            gate = " ".join(str(job.get("if", "")).split())
+            if _has_write_permission(perms) and gate != PUBLISH_ONLY:
+                offenders.append(f"{workflow.name}:{name}")
+    return offenders
+
+
+def test_no_pull_request_job_holds_write_permissions():
+    """#1982: a job that runs on pull_request must not receive write-scoped tokens or OIDC signing authority."""
+    offenders = _pull_request_write_jobs()
+    assert offenders == [], f"these PR-reachable jobs hold write permissions: {offenders}"
+
+
+def test_the_pull_request_permissions_scan_catches_ungated_write_jobs(tmp_path):
+    (tmp_path / "pr.yml").write_text(
+        "on:\n"
+        "  push:\n"
+        "    branches: [main]\n"
+        "  pull_request:\n"
+        "    branches: [main]\n"
+        "permissions:\n"
+        "  contents: read\n"
+        "jobs:\n"
+        "  ok:\n"
+        "    steps: []\n"
+        "  gated:\n"
+        f"    if: {PUBLISH_ONLY}\n"
+        "    permissions:\n"
+        "      contents: read\n"
+        "      packages: write\n"
+        "      id-token: write\n"
+        "    steps: []\n"
+        "  leaked:\n"
+        "    permissions:\n"
+        "      contents: read\n"
+        "      packages: write\n"
+        "    steps: []\n"
+        "  wide:\n"
+        "    permissions: write-all\n"
+        "    steps: []\n"
+    )
+    (tmp_path / "main-only.yml").write_text(
+        "on: workflow_dispatch\njobs:\n  deploy:\n    permissions:\n      deployments: write\n    steps: []\n"
+    )
+    assert _pull_request_write_jobs(tmp_path) == ["pr.yml:leaked", "pr.yml:wide"]
+
+
+def _checkouts_persisting_credentials(directory: Path = WORKFLOWS) -> list[str]:
+    """``actions/checkout`` steps that leave ``GITHUB_TOKEN`` persisted in ``.git/config``."""
+    workflows = (p for p in directory.iterdir() if p.suffix in (".yml", ".yaml"))
+    offenders: list[str] = []
+    for workflow in sorted(workflows):
+        for job_name, job in yaml.safe_load(workflow.read_text())["jobs"].items():
+            for step in job.get("steps", []):
+                uses = str(step.get("uses", ""))
+                if (
+                    uses.startswith("actions/checkout@")
+                    and (step.get("with") or {}).get("persist-credentials") is not False
+                ):
+                    offenders.append(f"{workflow.name}:{job_name}")
+    return offenders
+
+
+def test_every_checkout_drops_persisted_credentials():
+    """#1982: no workflow needs git push credentials on disk, so every checkout must drop them."""
+    offenders = _checkouts_persisting_credentials()
+    assert offenders == [], f"these checkouts persist GITHUB_TOKEN in .git/config: {offenders}"
+
+
+def test_the_checkout_scan_catches_persisted_credentials(tmp_path):
+    (tmp_path / "w.yml").write_text(
+        "jobs:\n"
+        "  clean:\n"
+        "    steps:\n"
+        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+        "        with:\n"
+        "          persist-credentials: false\n"
+        "  default:\n"
+        "    steps:\n"
+        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+        "  explicit:\n"
+        "    steps:\n"
+        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+        "        with:\n"
+        "          persist-credentials: true\n"
+    )
+    assert _checkouts_persisting_credentials(tmp_path) == ["w.yml:default", "w.yml:explicit"]
+
+
 def test_a_dispatched_ci_run_builds_the_image_without_publishing_it():
     """#1661: the daily build-drift check dispatches CI on main, which must exercise the image build
     without pushing to GHCR — the push is what a deploy follows."""
     ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())
     # PyYAML reads the bare key ``on`` as the boolean True.
     assert "workflow_dispatch" in ci[True]
-    # A job-level gate would skip the whole build on a dispatch while the run still reports success.
-    assert "if" not in ci["jobs"]["build"]
 
-    steps = {step["name"]: step.get("if") for step in ci["jobs"]["build"]["steps"] if "name" in step}
-    publish_only = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
-    assert steps["Log in to GitHub Container Registry"] == publish_only
-    assert steps["Build and push image"] == publish_only
-    assert steps["Install cosign"] == publish_only
-    assert steps["Sign image"] == publish_only
-    assert steps["Build image"] == "github.event_name != 'push'"
+    build = ci["jobs"]["build"]
+    # A job-level gate would skip the whole build on a dispatch while the run still reports success.
+    assert "if" not in build
+    assert build.get("permissions", ci["permissions"]) == {"contents": "read"}
+    build_steps = {step["name"]: step for step in build["steps"] if "name" in step}
+    assert build_steps["Build image"].get("if") is None
+    assert build_steps["Build image"]["with"]["push"] is False
+    assert not any(
+        step.get("uses", "").startswith(("docker/login-action@", "sigstore/cosign-installer@"))
+        for step in build["steps"]
+    )
+
+    publish = ci["jobs"]["publish"]
+    assert publish["if"] == PUBLISH_ONLY
+    needs = publish["needs"]
+    assert "build" in ([needs] if isinstance(needs, str) else needs)
+    publish_steps = {step["name"]: step for step in publish["steps"] if "name" in step}
+    assert publish_steps["Log in to GitHub Container Registry"].get("if") is None
+    assert publish_steps["Build and push image"]["with"]["push"] is True
+    assert publish_steps["Install cosign"].get("if") is None
+    assert publish_steps["Sign image"].get("if") is None
 
 
 def test_the_graph_read_scan_tells_a_deploy_route_from_a_repository_path(tmp_path):
@@ -433,9 +565,14 @@ def test_every_image_build_pulls_its_base_rather_than_trusting_the_cache():
     """#1712: the build resolves its digest-pinned base (#1814) from the registry rather than from
     whatever a builder cache holds."""
     ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())
-    builds = [step for step in ci["jobs"]["build"]["steps"] if "docker/build-push-action@" in step.get("uses", "")]
-    assert builds, "found no image build to check"
-    assert [step["name"] for step in builds if step["with"].get("pull") is not True] == []
+    builds = [
+        (f"{job_name}:{step.get('name', 'unnamed')}", step)
+        for job_name, job in ci["jobs"].items()
+        for step in job.get("steps", [])
+        if "docker/build-push-action@" in step.get("uses", "")
+    ]
+    assert len(builds) >= 2, f"expected both build and publish image builds, found {[name for name, _ in builds]}"
+    assert [name for name, step in builds if (step.get("with") or {}).get("pull") is not True] == []
 
 
 def test_the_image_runs_as_reli_from_container_start():
