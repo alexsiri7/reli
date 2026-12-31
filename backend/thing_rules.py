@@ -60,19 +60,19 @@ class FieldTooLarge(Refused):
 
 
 class InvalidEdge(Refused):
-    """Raised by :func:`relate` and :func:`record_preference` for an edge the read path would misread (#1696)."""
+    """Raised for an edge the read path would misread (#1696)."""
 
 
 class PreferenceNotRecordable(Refused):
-    """Raised by :func:`record_preference` for a preference with no scope or no evidence."""
+    """Raised by :func:`normalise_preference` for a preference with no scope or no evidence."""
 
 
 class HeartbeatProtected(Refused):
-    """Raised by :func:`update_thing` for a write that would hide a missed scheduled run (#1704, #1806)."""
+    """Raised by :func:`check_heartbeat_kept` for a write that would hide a missed scheduled run (#1704, #1806)."""
 
 
 class RejectionProtected(Refused):
-    """Raised by :func:`update_thing` for a tags write that would drop ``REJECTED_TAG`` (#1807)."""
+    """Raised by :func:`check_rejection_kept` for a tags write that would drop ``REJECTED_TAG`` (#1807)."""
 
 
 def check_text(name: str, value: str | None, limit: int) -> None:
