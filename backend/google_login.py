@@ -25,7 +25,7 @@ import jwt
 
 from .config import settings
 
-AUTH_SCOPES: tuple[str, ...] = ("openid", "email", "profile")
+AUTH_SCOPES: tuple[str, ...] = ("openid", "email")
 
 AUTHORIZATION_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 

@@ -79,7 +79,7 @@ def test_the_authorization_url_carries_the_challenge_the_scopes_and_the_state():
     assert query["client_id"] == CLIENT_ID
     assert query["redirect_uri"] == REDIRECT_URI
     assert query["response_type"] == "code"
-    assert query["scope"] == "openid email profile"
+    assert query["scope"] == "openid email"
     assert query["state"] == "server-state"
     assert query["code_challenge"] == s256_challenge("verifier-value")
     assert query["code_challenge_method"] == "S256"

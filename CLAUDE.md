@@ -139,7 +139,7 @@ writes a credential anywhere, and `test_the_google_modules_never_persist_a_crede
 build if that module gains a file write or a database import. That is the answer to #938: a token
 file cannot be left behind by code that never writes one.
 
-The scopes are `openid email profile`, listed in `AUTH_SCOPES` in `backend/google_login.py`.
+The scopes are `openid email`, listed in `AUTH_SCOPES` in `backend/google_login.py`.
 Widening them is a visible edit to that tuple and needs an issue that asks for it.
 
 There is no `GOOGLE_REFRESH_TOKEN` and no consent step: #1488 deleted the `gmail.readonly` /
