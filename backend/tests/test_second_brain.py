@@ -20,32 +20,39 @@ from backend.mcp_server import create_thing, get_initial_instructions, reli_mcp,
 
 SEARCH_TOOL = "search_things"
 
-SAME_TURN = "in the same turn"
-WITHOUT_ASKING = "without asking first"
-OWN_WORDS = "own words"
-ONE_LINE = "in one line"
+KEPT_UNASKED = f"save it in the same turn as a Thing tagged `{IDEA_TAG}`, without asking first"
+TOLD_WHAT_WAS_KEPT = "tell them in one line what you kept"
+OWN_WORDS = "Title it in their own words"
 FULLER_THOUGHT = "fuller thought goes in `description`"
 SOURCE_IN_URLS = "the source in `urls`"
 CONTEXT_EDGE = "a `ChildOf` or `RelatedTo` edge links it to any project or person"
 SEARCH_FIRST = "search for the same idea"
 UPDATE_INSTEAD = "update that Thing instead"
-PASSING_REMARKS = "passing remarks"
-OWN_SUGGESTIONS = "own suggestions"
-NOT_ADOPTED = "did not adopt"
+ONLY_THE_USERS_IDEAS = (
+    "Only the user's ideas are kept: passing remarks, your own suggestions and facts the user did not adopt are not."
+)
 
 ARCHIVED_INCLUDED = "archived ones included"
 AT_MOST_TWO = "at most two"
 WITH_ITS_DATE = "with its date"
 WHY_RELATED = "why it seems related"
-CLEARLY_RELATED = "clearly related"
-LOOSELY_RELATED = "loosely related"
-NOT_AGAIN = "already resurfaced"
-RELATED_TO = "RelatedTo"
-SENTENCE_OF_CONTEXT = "a sentence of context"
+ONLY_CLEARLY_RELATED = "Bring back only what is clearly related and not already in the conversation"
+SILENT_ON_LOOSELY_RELATED = "Say nothing about loosely related Things"
+NOT_AGAIN = "A Thing you already resurfaced in this conversation is not brought back again in it."
+CONFIRMED_LINK = (
+    "When the user agrees a resurfaced Thing is related, or uses it, link the two with a `RelatedTo` edge "
+    "carrying a sentence of context"
+)
 
 
 def _text():
     return " ".join(get_initial_instructions().split())
+
+
+def _section(title):
+    """One section of the default behaviour, so a phrase used elsewhere cannot satisfy the check."""
+    body = get_initial_instructions().split(f"\n## {title}\n", 1)[1]
+    return " ".join(body.split("\n## ", 1)[0].split())
 
 
 def _search(**arguments):
@@ -70,13 +77,11 @@ def test_the_default_behaviour_covers_ideas_and_resurfacing():
 
 def test_an_idea_in_the_middle_of_another_topic_is_kept_and_reported_in_one_line():
     """Scenario: An idea in the middle of another topic."""
-    text = _text()
+    section = _section("Ideas")
 
-    assert IDEA_TAG in text
-    assert SAME_TURN in text
-    assert WITHOUT_ASKING in text
-    assert OWN_WORDS in text
-    assert ONE_LINE in text
+    assert KEPT_UNASKED in section
+    assert TOLD_WHAT_WAS_KEPT in section
+    assert OWN_WORDS in section
 
 
 def test_an_idea_from_an_article_holds_its_link_and_its_project():
@@ -101,12 +106,9 @@ def test_the_same_idea_again_updates_the_thing_it_already_has():
 
 def test_claudes_own_suggestion_is_not_kept_as_an_idea():
     """Scenario: Claude's own suggestion."""
-    text = _text()
+    section = _section("Ideas")
 
-    assert IDEA_TAG in text
-    assert PASSING_REMARKS in text
-    assert OWN_SUGGESTIONS in text
-    assert NOT_ADOPTED in text
+    assert ONLY_THE_USERS_IDEAS in section
 
 
 # --- assistant-behaviour: Related Things are resurfaced when they matter ---
@@ -125,28 +127,24 @@ def test_an_old_idea_is_brought_back_in_one_line_with_its_date_and_why():
 
 def test_loosely_related_things_are_not_mentioned():
     """Scenario: Nothing clearly related."""
-    text = _text()
+    section = _section("Resurfacing")
 
-    assert SEARCH_TOOL in text
-    assert CLEARLY_RELATED in text
-    assert LOOSELY_RELATED in text
+    assert ONLY_CLEARLY_RELATED in section
+    assert SILENT_ON_LOOSELY_RELATED in section
 
 
 def test_a_thing_already_resurfaced_is_not_brought_back_again():
     """Requirement: a Thing already resurfaced in the conversation is not brought back in it."""
-    text = _text()
+    section = _section("Resurfacing")
 
-    assert SEARCH_TOOL in text
-    assert NOT_AGAIN in text
+    assert NOT_AGAIN in section
 
 
 def test_a_confirmed_link_is_a_related_to_edge_with_a_sentence_of_context():
     """Scenario: Owner confirms the link."""
-    text = _text()
+    section = _section("Resurfacing")
 
-    assert SEARCH_TOOL in text
-    assert RELATED_TO in text
-    assert SENTENCE_OF_CONTEXT in text
+    assert CONFIRMED_LINK in section
 
 
 # --- standing-queries: What has gone stale ---------------------------------
