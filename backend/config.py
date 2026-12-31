@@ -25,6 +25,7 @@ IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 
 _HOSTNAME_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _MAX_HOSTNAME_LENGTH = 253
+_MAX_SUBJECT_LENGTH = 255
 
 
 @lru_cache(maxsize=8)
@@ -71,6 +72,24 @@ def parse_hosts(hosts: str) -> frozenset[str]:
     return frozenset(_parse_host_entry(entry) for entry in entries)
 
 
+@lru_cache(maxsize=8)
+def parse_subjects(subjects: str) -> frozenset[str]:
+    """The comma-separated *subjects*, stripped and case-sensitive, with blanks dropped.
+
+    Each entry must be ASCII alphanumeric and at most 255 characters. A malformed entry, or a
+    non-blank string that names no subject, raises ``ValueError``.
+    """
+    entries = [entry.strip() for entry in subjects.split(",") if entry.strip()]
+    if not entries:
+        if subjects.strip():
+            raise ValueError("must name at least one subject when non-blank")
+        return frozenset()
+    for entry in entries:
+        if not (entry.isascii() and entry.isalnum()) or len(entry) > _MAX_SUBJECT_LENGTH:
+            raise ValueError(f"each subject must be ASCII alphanumeric and at most {_MAX_SUBJECT_LENGTH} characters")
+    return frozenset(entries)
+
+
 class Settings(BaseSettings):
     """Application settings loaded from environment variables and .env file."""
 
@@ -89,8 +108,8 @@ class Settings(BaseSettings):
     # password that used to sit beside it. Human-provisioned, every one defaulting to empty: an
     # empty value closes the sign-in (501 from /oauth/authorize naming what is missing, no JWT ever
     # accepted) and never stops the boot, so /healthz stays green and a missing secret does not roll
-    # the deploy back. ALLOWED_REDIRECT_HOSTS is the exception: it is optional, empty leaves
-    # registration open to any https host rather than closing the sign-in, and a malformed value
+    # the deploy back. ALLOWED_SUBJECTS and ALLOWED_REDIRECT_HOSTS are the exceptions: both are
+    # optional, empty leaves them inactive rather than closing the sign-in, and a malformed value
     # fails the boot. The bundle at / is always public; it is the sign-in view.
     #
     # SECRET_KEY signs every JWT Reli mints (HS256) — the only credential /mcp accepts is one of
@@ -100,6 +119,10 @@ class Settings(BaseSettings):
     SECRET_KEY: str = ""
     # Comma-separated Google account emails allowed to sign in. Empty admits nobody.
     ALLOWED_EMAILS: str = ""
+    # Optional comma-separated Google account `sub` values allowed to sign in. When set, both
+    # ALLOWED_EMAILS and ALLOWED_SUBJECTS must match; empty checks ALLOWED_EMAILS alone.
+    # Human-provisioned; a malformed value fails the boot.
+    ALLOWED_SUBJECTS: str = ""
     # Where Google sends the browser back: `<base>/api/auth/google/callback`, registered verbatim on
     # the OAuth client. No localhost default — an empty value is "not configured", never a guess
     # sent to Google.
@@ -151,6 +174,13 @@ class Settings(BaseSettings):
     SENTRY_ENVIRONMENT: str = "production"
     SENTRY_TRACES_SAMPLE_RATE: float = 0.2
 
+    @field_validator("ALLOWED_SUBJECTS")
+    @classmethod
+    def _subjects_parse(cls, value: str) -> str:
+        # A typo must fail the boot rather than silently lock the owner out or ignore the setting.
+        parse_subjects(value)
+        return value
+
     @field_validator("ALLOWED_REDIRECT_HOSTS")
     @classmethod
     def _redirect_hosts_parse(cls, value: str) -> str:
@@ -164,6 +194,11 @@ class Settings(BaseSettings):
         # A typo must fail the boot rather than silently trust nothing, or everything.
         parse_networks(value)
         return value
+
+    @property
+    def allowed_subjects(self) -> frozenset[str]:
+        """The ALLOWED_SUBJECTS set, stripped and case-sensitive. Empty means only ALLOWED_EMAILS is checked."""
+        return parse_subjects(self.ALLOWED_SUBJECTS)
 
     @property
     def allowed_redirect_hosts(self) -> frozenset[str]:

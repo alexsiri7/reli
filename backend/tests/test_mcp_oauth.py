@@ -59,6 +59,7 @@ CLIENT_REDIRECT = "https://client.example.test/callback"
 def sign_in_settings(monkeypatch):
     monkeypatch.setattr(settings, "SECRET_KEY", SECRET_KEY)
     monkeypatch.setattr(settings, "ALLOWED_EMAILS", "owner@example.com")
+    monkeypatch.setattr(settings, "ALLOWED_SUBJECTS", "")
     monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", CLIENT_ID)
     monkeypatch.setattr(settings, "GOOGLE_CLIENT_SECRET", "s3cret-client-secret")
     monkeypatch.setattr(settings, "GOOGLE_AUTH_REDIRECT_URI", f"{BASE_URL}/api/auth/google/callback")
@@ -1678,6 +1679,35 @@ def test_authorization_code_exchange_refuses_a_de_allowlisted_email(client, sess
     assert response.status_code == 400
     assert response.json()["error"] == "invalid_grant"
     # Nothing was promoted: an account outside the allowlist never holds a registration past its hour.
+    not_promoted = cleanup_and_get(session, mcp_registered_clients, registered["client_id"])["expires_at"]
+    assert not_promoted < datetime.now(UTC) + timedelta(hours=2)
+
+
+def test_refresh_exchange_refuses_an_unlisted_subject_and_revokes_the_family(client, session, monkeypatch):
+    registered = _register(client)
+    code = _seed_code(session, registered["client_id"], "verifier")
+    issued = _token(client, code=code, client_id=registered["client_id"], code_verifier="verifier").json()
+    monkeypatch.setattr(settings, "ALLOWED_SUBJECTS", "9999999999")
+
+    response = _refresh(client, issued["refresh_token"], registered["client_id"])
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_grant"
+    assert response.json()["error_description"] == auth.ACCOUNT_NOT_ALLOWED
+    assert cleanup_and_get(session, mcp_refresh_tokens, issued["refresh_token"]) is None
+    assert session.exec(select(McpUserRecord)).all() == []
+
+
+def test_authorization_code_exchange_refuses_an_unlisted_subject(client, session, monkeypatch):
+    registered = _register(client)
+    code = _seed_code(session, registered["client_id"], "verifier")
+    monkeypatch.setattr(settings, "ALLOWED_SUBJECTS", "9999999999")
+
+    response = _token(client, code=code, client_id=registered["client_id"], code_verifier="verifier")
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_grant"
+    assert response.json()["error_description"] == auth.ACCOUNT_NOT_ALLOWED
     not_promoted = cleanup_and_get(session, mcp_registered_clients, registered["client_id"])["expires_at"]
     assert not_promoted < datetime.now(UTC) + timedelta(hours=2)
 

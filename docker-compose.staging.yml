@@ -25,6 +25,7 @@ services:
       # production's: a fallback would share them again whenever the staging variable is unset.
       - SECRET_KEY=${STAGING_SECRET_KEY:-}
       - ALLOWED_EMAILS=${ALLOWED_EMAILS:-}
+      - ALLOWED_SUBJECTS=${ALLOWED_SUBJECTS:-}
       - ALLOWED_REDIRECT_HOSTS=${ALLOWED_REDIRECT_HOSTS:-}
       - GOOGLE_AUTH_REDIRECT_URI=${STAGING_GOOGLE_AUTH_REDIRECT_URI:-}
       - RELI_BASE_URL=${STAGING_RELI_BASE_URL:-}

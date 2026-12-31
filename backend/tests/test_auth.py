@@ -43,6 +43,7 @@ CLIENT_REDIRECT = "https://client.example.test/callback"
 def sign_in_settings(monkeypatch):
     monkeypatch.setattr(settings, "SECRET_KEY", SECRET_KEY)
     monkeypatch.setattr(settings, "ALLOWED_EMAILS", "Owner@Example.com")
+    monkeypatch.setattr(settings, "ALLOWED_SUBJECTS", "")
     monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", CLIENT_ID)
     monkeypatch.setattr(settings, "GOOGLE_CLIENT_SECRET", "s3cret-client-secret")
     monkeypatch.setattr(settings, "GOOGLE_AUTH_REDIRECT_URI", "https://reli.example.test/api/auth/google/callback")
@@ -230,6 +231,55 @@ def test_a_short_secret_key_is_reported_missing(sign_in_settings, monkeypatch):
     assert auth.missing_sign_in_settings() == []
 
 
+def test_is_allowed_checks_subject_when_allowed_subjects_is_set(sign_in_settings, monkeypatch):
+    assert auth.is_allowed("1234567890", "owner@example.com")
+    assert auth.is_allowed("9999999999", "owner@example.com")
+    assert not auth.is_allowed("1234567890", "intruder@example.com")
+
+    monkeypatch.setattr(settings, "ALLOWED_SUBJECTS", "1234567890,AbC987")
+    assert auth.is_allowed("1234567890", "owner@example.com")
+    assert auth.is_allowed("AbC987", "owner@example.com")
+    assert not auth.is_allowed("abc987", "owner@example.com")
+    assert not auth.is_allowed("9999999999", "owner@example.com")
+    assert not auth.is_allowed("1234567890", "intruder@example.com")
+
+    monkeypatch.setattr(settings, "ALLOWED_EMAILS", "")
+    assert not auth.is_allowed("1234567890", "owner@example.com")
+
+
+def test_admit_refuses_an_unlisted_subject_with_not_allowed(sign_in_settings, monkeypatch):
+    token = auth.create_jwt("1234567890", "owner@example.com", audience=auth.WEB_AUDIENCE)
+    monkeypatch.setattr(settings, "ALLOWED_SUBJECTS", "9999999999")
+
+    with pytest.raises(auth.CredentialRefused) as refused:
+        auth.admit(token, auth.WEB_AUDIENCE)
+
+    assert refused.value.reason is auth.Refusal.NOT_ALLOWED
+
+
+def test_google_identity_refuses_an_unlisted_subject_without_logging_identity(
+    sign_in_settings, google, monkeypatch, caplog
+):
+    monkeypatch.setattr(settings, "ALLOWED_SUBJECTS", "9999999999")
+    google(lambda request: httpx.Response(200, json={"access_token": "never-read", "id_token": _id_token()}))
+
+    with caplog.at_level(logging.DEBUG):
+        identity = auth.google_identity("Web", {"google_code_verifier": "verifier"}, "google-code")
+
+    assert identity is None
+    assert "owner@example.com" not in caplog.text
+    assert "1234567890" not in caplog.text
+
+
+def test_invite_only_names_both_allowlist_settings_and_is_header_safe():
+    """INVITE_ONLY is embedded inside a quoted WWW-Authenticate parameter, so it must stay ASCII with no quotes."""
+    for message in (auth.INVITE_ONLY, auth.ACCOUNT_NOT_ALLOWED):
+        assert message.isascii()
+        assert '"' not in message
+        assert "ALLOWED_EMAILS" in message
+        assert "ALLOWED_SUBJECTS" in message
+
+
 # --- The callback ------------------------------------------------------------
 
 
@@ -286,6 +336,27 @@ def test_an_account_outside_the_allowlist_is_sent_back_to_the_client_as_access_d
     assert "ALLOWED_EMAILS" in query["error_description"]
     assert query["state"] == "client-state"
     assert "intruder@example.com" not in caplog.text
+
+
+def test_an_mcp_callback_with_an_unlisted_subject_is_sent_back_as_access_denied(
+    client, session, google, monkeypatch, caplog
+):
+    _seed_flow(session)
+    monkeypatch.setattr(settings, "ALLOWED_SUBJECTS", "9999999999")
+    google(lambda request: httpx.Response(200, json={"access_token": "never-read", "id_token": _id_token()}))
+
+    with caplog.at_level(logging.DEBUG):
+        response = client.get(
+            "/api/auth/google/callback", params={"code": "google-code", "state": "server-state"}, headers=_flow_cookie()
+        )
+
+    assert response.status_code == 302
+    query = _location_query(response)
+    assert query["error"] == "access_denied"
+    assert query["error_description"] == auth.INVITE_ONLY
+    assert query["state"] == "client-state"
+    assert "owner@example.com" not in caplog.text
+    assert "1234567890" not in caplog.text
 
 
 def test_a_cancelled_sign_in_is_relayed_to_the_client_without_an_exchange(client, session, google):
@@ -566,6 +637,27 @@ def test_a_web_account_outside_the_allowlist_is_sent_to_the_view_as_invite_only(
     assert "intruder@example.com" not in caplog.text
 
 
+def test_a_web_callback_with_an_unlisted_subject_is_sent_to_invite_only_without_logging_identity(
+    client, session, google, monkeypatch, caplog
+):
+    _seed_web_flow(session)
+    monkeypatch.setattr(settings, "ALLOWED_SUBJECTS", "9999999999")
+    google(lambda request: httpx.Response(200, json={"access_token": "never-read", "id_token": _id_token()}))
+
+    with caplog.at_level(logging.DEBUG):
+        response = client.get(
+            "/api/auth/google/callback",
+            params={"code": "google-code", "state": "web-state"},
+            headers=_web_flow_cookie(),
+        )
+
+    assert response.status_code == 302
+    assert response.headers["location"] == "/?error=invite_only"
+    assert [cookie.split("=", 1)[0] for cookie in response.headers.get_list("set-cookie")] == [auth.WEB_FLOW_COOKIE]
+    assert "owner@example.com" not in caplog.text
+    assert "1234567890" not in caplog.text
+
+
 def test_a_cancelled_web_sign_in_is_sent_to_the_view_without_an_exchange(client, session, google):
     _seed_web_flow(session)
     seen = google(lambda request: httpx.Response(500))
@@ -653,6 +745,22 @@ def test_a_live_session_is_refused_once_its_account_leaves_the_allowlist(client,
         response = client.get(path, headers=cookie)
         assert response.status_code == 401
         assert response.json()["detail"] == auth.INVITE_ONLY
+
+
+def test_a_live_session_is_refused_for_an_unlisted_subject_and_admitted_when_pinned(client, monkeypatch):
+    token = auth.create_jwt("1234567890", "owner@example.com", audience=auth.WEB_AUDIENCE)
+    cookie = {"Cookie": f"{auth.SESSION_COOKIE}={token}"}
+    monkeypatch.setattr(settings, "ALLOWED_SUBJECTS", "9999999999")
+
+    for path in ("/api/auth/me", "/api/things"):
+        response = client.get(path, headers=cookie)
+        assert response.status_code == 401
+        assert response.json()["detail"] == auth.INVITE_ONLY
+
+    monkeypatch.setattr(settings, "ALLOWED_SUBJECTS", "1234567890")
+    admitted = client.get("/api/auth/me", headers=cookie)
+    assert admitted.status_code == 200
+    assert admitted.json() == {"email": "owner@example.com"}
 
 
 @pytest.mark.parametrize("reason", list(auth.Refusal))

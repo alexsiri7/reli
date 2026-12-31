@@ -196,6 +196,25 @@ families already issued — revoke one with the `DELETE FROM mcp_refresh_tokens`
 the other deploy settings, setting it on a deploy is a human step that agents cannot perform or
 verify; do not claim it is done.
 
+`ALLOWED_SUBJECTS` is an optional companion setting: comma-separated Google account `sub` values
+(case-sensitive, ASCII alphanumeric, at most 255 characters). Empty checks `ALLOWED_EMAILS` alone.
+Once set, an account is admitted only when both `ALLOWED_EMAILS` and `ALLOWED_SUBJECTS` match, at
+every point the allowlist is checked (web and MCP callbacks, session cookie, `/mcp` bearer, code
+exchange and refresh), and a malformed value fails the boot. Setting the right value interrupts no
+live cookie, access token or refresh chain because they already carry `sub`; a wrong but
+well-formed value refuses every request with 401 and deletes the family of any connector that
+refreshes meanwhile, which then needs re-authorising. To configure or recover it (a human step
+agents cannot perform or verify; do not claim it is done):
+
+- **Find the value:** with a connector signed in, run `SELECT subject, email FROM mcp_users`
+  against `DATABASE_URL`. Without a connector, decode the `sub` claim of your own
+  `__Host-reli_session` cookie locally; never paste the cookie into a website.
+- **Set it:** put the `sub` of every account in `ALLOWED_EMAILS` into `ALLOWED_SUBJECTS`, then
+  confirm the web view still loads.
+- **Recover, if the Google account is replaced:** confirm you control the address, clear
+  `ALLOWED_SUBJECTS`, sign in again, read the new `sub`, and set it. While it is empty, only the
+  email is checked.
+
 **Revoking a connector.** Removing an address from `ALLOWED_EMAILS` is checked again whenever a
 credential is presented, not just at the Google callback (#1693): `web_session` refuses a session
 cookie and the `/mcp` bearer check refuses an access token whose email has left the list, so a live
@@ -240,6 +259,7 @@ done:
    (`python -c "import secrets; print(secrets.token_urlsafe(48))"`), a different one on
    each environment (#1697), `ALLOWED_EMAILS` to the owner's Google address,
    `GOOGLE_AUTH_REDIRECT_URI` to `https://<host>/api/auth/google/callback`, and optionally
+   `ALLOWED_SUBJECTS` to pin each allowlisted account's Google `sub` and
    `ALLOWED_REDIRECT_HOSTS` to restrict which redirect hosts may receive an authorization code
    (e.g. `claude.ai,claude.com`, plus `localhost,127.0.0.1` if a local client such as Claude Code
    connects).

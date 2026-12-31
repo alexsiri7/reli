@@ -13,9 +13,10 @@ Implements the MCP authorization spec
 PKCE is mandatory and only ``S256`` is accepted; presenting an authorization code a second time with
 a valid exchange revokes every token from that sign-in (OAuth 2.1 §4.1.3), and refresh tokens rotate
 on every use, with presenting one that has already been rotated away revoking its family too
-(OAuth 2.1 §4.3.1), so the connector re-authorises. The identity step is Google's: a client never holds a shared secret,
-and a token is only ever minted for an account in ``ALLOWED_EMAILS`` — re-checked on every
-issuance, not just at sign-in, so removing an email cuts off its refresh chain. Rotation preserves
+(OAuth 2.1 §4.3.1), so the connector re-authorises. The identity step is Google's: a client never
+holds a shared secret, and a token is only ever minted for an account allowed by ``ALLOWED_EMAILS``
+(and ``ALLOWED_SUBJECTS`` when set) — re-checked on every issuance, not just at sign-in, so removing
+an account from either list cuts off its refresh chain. Rotation preserves
 the family's original expiry rather than renewing it, so a family cannot outlive its sign-in by
 refreshing indefinitely. A registration lives an hour until its first token is minted, then until
 thirty days after that sign-in; the stores a caller without a credential can write to evict their
@@ -651,29 +652,31 @@ def _issue_tokens(
 ) -> IssuedTokens:
     """An access token, a tracked family row, and — when *refreshable* — a refresh token for *grant*.
 
-    Re-checks ``ALLOWED_EMAILS`` here, not just at the Google callback, so an account removed
-    after sign-in cannot keep rolling its refresh token forward — this covers both grant types,
-    since both end here. *expires_at* is the registration's promoted deadline and, when
-    *refreshable*, the family's deadline: fresh from the code exchange, carried forward on rotation
-    rather than renewed. The client's registration is promoted to that deadline once the row is
-    stored and not before — a client that may not refresh is promoted too, since it signs in again
-    through the same registration: a refused issuance leaves it at its grace hour, the allowlist
-    check above has already passed, so only an allowed account holds a registration past its first
-    hour, and the move is only ever later (``GREATEST``), so a second family never shortens it. The
-    access token always names *family_id*; for a client that may not refresh, the row is keyed by a
-    token nobody is given and expires with the access token, so the family can be revoked but never
-    redeemed (#1977). The row names its account by *user_id* into ``mcp_users``, never by its
-    identity (#1825): a rotation carries the consumed token's *user_id* forward, and a code exchange,
-    which has none, records the account.
+    Re-checks ``ALLOWED_EMAILS`` and ``ALLOWED_SUBJECTS`` here, not just at the Google callback, so
+    an account removed after sign-in cannot keep rolling its refresh token forward — this covers
+    both grant types, since both end here. *expires_at* is the registration's promoted deadline and,
+    when *refreshable*, the family's deadline: fresh from the code exchange, carried forward on
+    rotation rather than renewed. The client's registration is promoted to that deadline once the
+    row is stored and not before — a client that may not refresh is promoted too, since it signs in
+    again through the same registration: a refused issuance leaves it at its grace hour, the
+    allowlist check above has already passed, so only an allowed account holds a registration past
+    its first hour, and the move is only ever later (``GREATEST``), so a second family never
+    shortens it. The access token always names *family_id*; for a client that may not refresh, the
+    row is keyed by a token nobody is given and expires with the access token, so the family can be
+    revoked but never redeemed (#1977). The row names its account by *user_id* into ``mcp_users``,
+    never by its identity (#1825): a rotation carries the consumed token's *user_id* forward, and a
+    code exchange, which has none, records the account.
 
     Raises:
-        _TokenError: ``invalid_grant`` when the account has left ``ALLOWED_EMAILS``.
+        _TokenError: ``invalid_grant`` when the account is not allowed by ``ALLOWED_EMAILS`` or
+            ``ALLOWED_SUBJECTS``.
         StoreFullError: ``mcp_refresh_tokens`` is at its cap; nothing was issued.
     """
-    if not auth.is_allowed(grant.email):
+    if not auth.is_allowed(grant.subject, grant.email):
         revoked = revoke_refresh_token_family(session, family_id)
         logger.warning(
-            "MCP OAuth: token refused for client %s — account no longer in ALLOWED_EMAILS; revoked %d token(s)",
+            "MCP OAuth: token refused for client %s — account not in ALLOWED_EMAILS or ALLOWED_SUBJECTS; "
+            "revoked %d token(s)",
             grant.client_id,
             revoked,
         )

@@ -1038,6 +1038,7 @@ def secret_key(monkeypatch):
     """A signing key on the settings singleton, and the account the tokens below name allowed."""
     monkeypatch.setattr(settings, "SECRET_KEY", "a-test-secret-key-that-is-forty-eight-chars-long")
     monkeypatch.setattr(settings, "ALLOWED_EMAILS", "owner@example.com")
+    monkeypatch.setattr(settings, "ALLOWED_SUBJECTS", "")
     return settings.SECRET_KEY
 
 
@@ -1240,6 +1241,20 @@ def test_a_live_jwt_is_refused_once_its_account_leaves_the_allowlist(client, mcp
     assert response.status_code == 401
     assert 'error="invalid_token"' in response.headers["WWW-Authenticate"]
     assert response.json()["detail"] == auth.ACCOUNT_NOT_ALLOWED
+
+
+def test_a_live_jwt_is_refused_when_its_subject_is_not_in_allowed_subjects(client, mcp_token, monkeypatch):
+    monkeypatch.setattr(settings, "ALLOWED_SUBJECTS", "9999999999")
+
+    refused = client.post("/mcp/", json=_TOOLS_LIST, headers=_bearer(mcp_token))
+
+    assert refused.status_code == 401
+    assert 'error="invalid_token"' in refused.headers["WWW-Authenticate"]
+    assert refused.json()["detail"] == auth.ACCOUNT_NOT_ALLOWED
+
+    monkeypatch.setattr(settings, "ALLOWED_SUBJECTS", "1234567890")
+    admitted = client.post("/mcp/", json=_TOOLS_LIST, headers=_bearer(mcp_token))
+    assert admitted.status_code == 200
 
 
 def test_mcp_endpoint_refuses_a_jwt_for_another_audience(client, secret_key):
