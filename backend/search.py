@@ -148,27 +148,21 @@ def search_things(
     if not things:
         return SearchResult(found=[], by_meaning=False)
 
-    # Read before anything is committed: a commit expires every loaded Thing.
-    by_id = {thing.id: thing for thing in things}
+    # Read before _vectors commits: a commit expires every loaded Thing.
     texts = {thing.id: search_text(thing) for thing in things}
-    metadata = [(thing.id, thing.priority, thing.title) for thing in things]
-
     query_lexemes, *thing_lexemes = _lexemes(session, [query, *texts.values()])
+    candidates = [
+        Candidate(thing_id=thing.id, priority=thing.priority, title=thing.title, lexemes=lexemes)
+        for thing, lexemes in zip(things, thing_lexemes, strict=True)
+    ]
+
     meaning = _vectors(session, query, texts)
     query_vector, vectors = meaning if meaning is not None else (None, {})
-
-    candidates = [
-        Candidate(
-            thing_id=thing_id,
-            priority=priority,
-            title=title,
-            lexemes=lexemes,
-            vector=vectors.get(thing_id),
-        )
-        for (thing_id, priority, title), lexemes in zip(metadata, thing_lexemes, strict=True)
-    ]
+    candidates = [c._replace(vector=vectors.get(c.thing_id)) for c in candidates]
     ranked = rank(candidates, query_lexemes=query_lexemes, query_vector=query_vector, limit=limit)
+
+    # get_one reloads rows expired by a batch commit; model_dump reads __dict__ without unexpiring.
     return SearchResult(
-        found=[Found(thing=by_id[item.thing_id], score=item.score) for item in ranked],
+        found=[Found(thing=session.get_one(ThingRecord, item.thing_id), score=item.score) for item in ranked],
         by_meaning=meaning is not None,
     )
