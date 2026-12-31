@@ -80,6 +80,11 @@ A recorded preference SHALL take effect immediately with no approval step. The o
 - WHEN any session writes that preference's tags without "#Rejected"
 - THEN the write is refused and nothing is journalled
 
+#### Scenario: A rejected preference cannot be hidden from the model
+- GIVEN the owner rejected "Avoids meetings on Fridays"
+- WHEN any session drops "#Preference", changes its "scope" note, or removes its "#User" anchor edge or an EvidenceFor edge
+- THEN the write is refused and nothing is journalled
+
 ### Requirement: Conflicts are kept, not resolved
 
 Two live preferences that cannot both be followed SHALL both be kept, and the conflict SHALL be put to the owner in the morning conversation for a ruling rather than settled by any rule.

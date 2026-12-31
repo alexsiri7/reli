@@ -416,6 +416,9 @@ Creating documentation that claims success on an action you cannot perform is a 
   `search_things` is the one search, by meaning and by words
 - Search by meaning: `backend/search.py` — `search_things`, the `search_embeddings` cache filled
   lazily by the search itself, words via Postgres full-text; not graph state, not journalled
+- Search ranking: `backend/search_ranking.py` — the pure scoring, ordering and re-embedding rules
+  `search.py` applies; no database, HTTP, settings or embedding-client import, so
+  `backend/tests/test_search_ranking.py` tests them without a `session`
 - Embeddings: `backend/embeddings.py` — the only module that reaches a model; vectors only
 - Scheduled passes: `prompts/scheduled/` — the three saved prompts for the claude.ai scheduled
   tasks, plain files served by `get_scheduled_instructions` rather than MCP prompts, with the

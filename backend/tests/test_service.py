@@ -1,5 +1,6 @@
 """The semantics of the write path, beyond the journalling that test_journal.py covers."""
 
+import json
 import threading
 import time
 import uuid
@@ -23,14 +24,18 @@ from backend.db_models import (
     RelationshipType,
     ThingRecord,
 )
-from backend.queries import tree_level
+from backend.queries import tree_level, user_model
 from backend.service import (
     DuplicateRelationship,
     FieldTooLarge,
+    RejectionProtected,
     StaleWrite,
     ThingNotFound,
     create_thing,
+    record_preference,
+    reject_preference,
     relate,
+    unrelate,
     update_thing,
 )
 
@@ -618,6 +623,144 @@ def test_a_rejected_preference_still_takes_writes_that_leave_its_tags_alone(sess
     assert updated.tags == [PREFERENCE_TAG, REJECTED_TAG]
 
 
+@pytest.mark.parametrize(
+    ("change", "refusal"),
+    [
+        ({"tags": [REJECTED_TAG]}, "must keep"),
+        ({"notes": {"scope": "planning"}}, "scope"),
+    ],
+)
+def test_a_rejected_preference_cannot_drop_preference_tag_or_change_scope(session, change, refusal):
+    """#1974: dropping #Preference or rewriting scope would hide the rejection from user_model."""
+    evidence = create_thing(session, actor=Actor.CLAUDE_INTERACTIVE, title="moved Friday meeting")
+    preference = record_preference(
+        session,
+        actor=Actor.CLAUDE_SCHEDULED,
+        title="Avoids Friday meetings",
+        scope="scheduling",
+        evidence_ids=[evidence.id],
+    )
+    reject_preference(session, actor=Actor.USER, preference_id=preference.id)
+    before = _journal_count(session)
+
+    with pytest.raises(RejectionProtected, match=refusal):
+        update_thing(session, actor=Actor.CLAUDE_INTERACTIVE, thing_id=preference.id, **change)
+
+    session.refresh(preference)
+    assert preference.tags == [PREFERENCE_TAG, REJECTED_TAG]
+    assert preference.notes == {"scope": "scheduling"}
+    assert _journal_count(session) == before
+    assert [found.thing.id for found in user_model(session, scope="scheduling", include_rejected=True)] == [
+        preference.id
+    ]
+
+
+def test_a_rejected_preference_still_takes_notes_that_keep_its_scope(session):
+    evidence = create_thing(session, actor=Actor.CLAUDE_INTERACTIVE, title="moved Friday meeting")
+    preference = record_preference(
+        session,
+        actor=Actor.CLAUDE_SCHEDULED,
+        title="Avoids Friday meetings",
+        scope="scheduling",
+        evidence_ids=[evidence.id],
+    )
+    reject_preference(session, actor=Actor.USER, preference_id=preference.id)
+
+    updated = update_thing(
+        session,
+        actor=Actor.CLAUDE_INTERACTIVE,
+        thing_id=preference.id,
+        notes={"scope": "scheduling", "why": "owner wants Friday meetings"},
+    )
+
+    assert updated.notes == {"scope": "scheduling", "why": "owner wants Friday meetings"}
+    assert [found.thing.id for found in user_model(session, scope="scheduling", include_rejected=True)] == [
+        preference.id
+    ]
+
+
+def test_unrelate_refuses_anchor_and_evidence_edges_on_a_rejected_preference(session):
+    """#1974: unlinking the anchor or evidence edge would hide a rejected preference from user_model."""
+    evidence = create_thing(session, actor=Actor.CLAUDE_INTERACTIVE, title="moved Friday meeting")
+    preference = record_preference(
+        session,
+        actor=Actor.CLAUDE_SCHEDULED,
+        title="Avoids Friday meetings",
+        scope="scheduling",
+        evidence_ids=[evidence.id],
+    )
+    reject_preference(session, actor=Actor.USER, preference_id=preference.id)
+    edges = session.execute(
+        text("SELECT id, relationship_type FROM relationships WHERE target_thing_id = :id"),
+        {"id": preference.id},
+    ).all()
+    assert {rel_type for _, rel_type in edges} == {
+        RelationshipType.RELATED_TO.value,
+        RelationshipType.EVIDENCE_FOR.value,
+    }
+    before = _journal_count(session)
+
+    for edge_id, _ in edges:
+        with pytest.raises(RejectionProtected):
+            unrelate(session, actor=Actor.CLAUDE_INTERACTIVE, relationship_id=edge_id)
+
+    assert _journal_count(session) == before
+    (found,) = user_model(session, scope="scheduling", include_rejected=True)
+    assert found.thing.id == preference.id
+    assert [item.id for item in found.evidence] == [evidence.id]
+
+
+def test_unrelate_allows_other_edges_on_rejected_preference_and_edges_on_live_preference(session):
+    evidence = create_thing(session, actor=Actor.CLAUDE_INTERACTIVE, title="moved Friday meeting")
+    other = create_thing(session, actor=Actor.CLAUDE_INTERACTIVE, title="unrelated note")
+    rejected = record_preference(
+        session,
+        actor=Actor.CLAUDE_SCHEDULED,
+        title="Avoids Friday meetings",
+        scope="scheduling",
+        evidence_ids=[evidence.id],
+    )
+    reject_preference(session, actor=Actor.USER, preference_id=rejected.id)
+    ref_edge = relate(
+        session,
+        actor=Actor.CLAUDE_INTERACTIVE,
+        source_thing_id=other.id,
+        target_thing_id=rejected.id,
+        relationship_type=RelationshipType.REFERENCES,
+    )
+    side_related = relate(
+        session,
+        actor=Actor.CLAUDE_INTERACTIVE,
+        source_thing_id=other.id,
+        target_thing_id=rejected.id,
+        relationship_type=RelationshipType.RELATED_TO,
+    )
+
+    unrelate(session, actor=Actor.CLAUDE_INTERACTIVE, relationship_id=ref_edge.id)
+    unrelate(session, actor=Actor.CLAUDE_INTERACTIVE, relationship_id=side_related.id)
+
+    live = record_preference(
+        session,
+        actor=Actor.CLAUDE_SCHEDULED,
+        title="Prefers short titles",
+        scope="capture",
+        evidence_ids=[evidence.id],
+    )
+    live_edges = (
+        session.execute(
+            text("SELECT id FROM relationships WHERE target_thing_id = :id"),
+            {"id": live.id},
+        )
+        .scalars()
+        .all()
+    )
+    for edge_id in live_edges:
+        unrelate(session, actor=Actor.CLAUDE_INTERACTIVE, relationship_id=edge_id)
+
+    assert user_model(session, scope="capture") == []
+    assert [found.thing.id for found in user_model(session, scope="scheduling", include_rejected=True)] == [rejected.id]
+
+
 def test_a_concurrent_tag_write_survives_a_rejection(session):
     """#1705: the rejection extends the tags as they stand when it writes, not as it first read them."""
     from backend.db_engine import get_engine
@@ -636,6 +779,49 @@ def test_a_concurrent_tag_write_survives_a_rejection(session):
 
     session.refresh(preference)
     assert preference.tags == [PREFERENCE_TAG, "#Other", REJECTED_TAG]
+
+
+def test_unrelate_waits_for_a_concurrent_rejection_and_is_refused(session):
+    """#1974: unrelate locks the target Thing so an overlapping rejection blocks and refuses it."""
+    from backend.db_engine import get_engine
+
+    evidence = create_thing(session, actor=Actor.CLAUDE_INTERACTIVE, title="moved Friday meeting")
+    preference = record_preference(
+        session,
+        actor=Actor.CLAUDE_SCHEDULED,
+        title="Avoids Friday meetings",
+        scope="scheduling",
+        evidence_ids=[evidence.id],
+    )
+    edge_id = session.execute(
+        text("SELECT id FROM relationships WHERE target_thing_id = :id AND relationship_type = :rel_type"),
+        {"id": preference.id, "rel_type": RelationshipType.EVIDENCE_FOR.value},
+    ).scalar_one()
+    before = _journal_count(session)
+    session.commit()
+    session.execute(
+        text("UPDATE things SET tags = tags || CAST(:tag AS jsonb) WHERE id = :id"),
+        {"id": preference.id, "tag": json.dumps([REJECTED_TAG])},
+    )
+
+    outcome: list[BaseException | None] = []
+
+    def remove_edge() -> None:
+        with Session(get_engine()) as racer:
+            try:
+                unrelate(racer, actor=Actor.CLAUDE_INTERACTIVE, relationship_id=edge_id)
+            except BaseException as exc:
+                outcome.append(exc)
+            else:
+                outcome.append(None)
+
+    _race_against_open_transaction(session, remove_edge)
+
+    assert len(outcome) == 1 and isinstance(outcome[0], RejectionProtected), outcome
+    assert _journal_count(session) == before
+    (found,) = user_model(session, scope="scheduling", include_rejected=True)
+    assert found.thing.id == preference.id
+    assert [item.id for item in found.evidence] == [evidence.id]
 
 
 def test_an_update_waits_for_a_concurrent_write_and_journals_what_it_found(session):

@@ -41,15 +41,22 @@ from .thing_rules import (
     MAX_TAGS,
     MAX_TITLE_CHARS,
     FieldTooLarge,
+    HeartbeatProtected,
+    InvalidEdge,
+    PreferenceNotRecordable,
     Refused,
+    RejectionProtected,
     backfill_defaults,
     capture_defaults,
+    check_edge_shape,
     check_evidence_source,
     check_heartbeat_kept,
+    check_rejection_edge_kept,
     check_rejection_kept,
     check_text,
     check_thing_fields,
     is_followed_up,
+    normalise_preference,
 )
 
 __all__ = [
@@ -114,24 +121,8 @@ class DuplicateRelationship(Refused):
         super().__init__(message)
 
 
-class HeartbeatProtected(Refused):
-    """Raised by :func:`update_thing` for a write that would hide a missed scheduled run (#1704, #1806)."""
-
-
-class InvalidEdge(Refused):
-    """Raised by :func:`relate` and :func:`record_preference` for an edge the read path would misread (#1696)."""
-
-
-class PreferenceNotRecordable(Refused):
-    """Raised by :func:`record_preference` for a preference with no scope or no evidence."""
-
-
 class NotAPreference(Refused):
     """Raised when a preference function names a Thing that exists but is not tagged ``#Preference``."""
-
-
-class RejectionProtected(Refused):
-    """Raised by :func:`update_thing` for a tags write that would drop ``REJECTED_TAG`` (#1807)."""
 
 
 def _snapshot(record: ThingRecord | RelationshipRecord) -> dict[str, Any]:
@@ -306,7 +297,7 @@ def update_thing(
                 "based on; read it again and reapply the change"
             )
     check_heartbeat_kept(thing.id, thing.tags, tags, active, checkin_date, now=datetime.now(UTC))
-    check_rejection_kept(thing.id, thing.tags, tags)
+    check_rejection_kept(thing.id, thing.tags, tags, thing.notes, notes)
     before = _snapshot(thing)
 
     updates = {
@@ -422,8 +413,7 @@ def _check_edge(
     from the tree's top level while they still fall due; a ``Blocks`` self-loop blocks a Thing
     forever.
     """
-    if source_thing_id == target_thing_id:
-        raise InvalidEdge(f"a {relationship_type.value} edge cannot run from Thing {source_thing_id} to itself")
+    check_edge_shape(source_thing_id, target_thing_id, relationship_type)
     if relationship_type is RelationshipType.CHILD_OF:
         session.execute(_LOCK_CHILD_OF_WRITES)
         closes_cycle = session.execute(
@@ -552,10 +542,22 @@ def _delete_relationship(session: Session, *, actor: Actor, relationship: Relati
 
 
 def unrelate(session: Session, *, actor: Actor, relationship_id: uuid.UUID) -> None:
-    """Remove a relationship and journal it as one ``unrelate`` entry with no ``after``."""
+    """Remove a relationship and journal it as one ``unrelate`` entry with no ``after``.
+
+    Refuses removing the ``#User`` anchor edge or an ``EvidenceFor`` edge on a rejected preference
+    (:class:`RejectionProtected`), writing nothing. Locks the target Thing first so a concurrent
+    :func:`reject_preference` cannot land in between.
+    """
     relationship = session.get(RelationshipRecord, relationship_id)
     if relationship is None:
         raise ThingNotFound(f"no relationship with id {relationship_id}")
+    target = _require_thing(session, relationship.target_thing_id, lock=True)
+    check_rejection_edge_kept(
+        relationship.source_thing_id,
+        relationship.target_thing_id,
+        relationship.relationship_type,
+        target.tags,
+    )
 
     _delete_relationship(session, actor=actor, relationship=relationship)
     session.commit()
@@ -663,16 +665,8 @@ def record_preference(
     The preference Thing and all of its edges are written in one transaction, so a failure part-way
     cannot leave behind the evidence-less preference this function refuses to create.
     """
-    scope = scope.strip()
-    if not scope:
-        raise PreferenceNotRecordable("a preference must declare the scope it applies to")
     # Checked before the anchor is written, so a refused preference leaves nothing behind.
-    check_text("scope", scope, MAX_SCOPE_CHARS)
-    check_thing_fields(title=title)
-
-    wanted = list(dict.fromkeys(evidence_ids))
-    if not wanted:
-        raise PreferenceNotRecordable("a preference with no evidence is not recordable")
+    scope, wanted = normalise_preference(title, scope, evidence_ids)
     for evidence_id in wanted:
         evidence = _require_thing(session, evidence_id)
         check_evidence_source(evidence.id, evidence.tags)
