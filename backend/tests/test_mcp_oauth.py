@@ -4,14 +4,16 @@ Built onto a fresh ``FastAPI()`` with ``auth.router`` and ``mcp_oauth.router``, 
 (the one session both routers run in) bound to the fixture session, and the Basic check applied — so
 every request below also proves the exemption. Google is ``httpx.MockTransport`` throughout; nothing opens a socket.
 
-The two racing tests use ``racing_client`` instead, which leaves ``auth.open_db_session`` opening one
-session per request: a single connection cannot race itself.
+The racing and transaction-boundary tests use ``racing_client`` instead, which leaves
+``auth.open_db_session`` opening one session per request: a single connection cannot race itself or
+expose a missing commit.
 """
 
 import logging
 import re
 import secrets
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
@@ -45,6 +47,7 @@ from backend.oauth_state import (
     mcp_registered_clients,
     user_identity,
 )
+from backend.tests.conftest import is_blocking_another
 
 SECRET_KEY = "a-test-secret-key-that-is-forty-eight-chars-long"
 CLIENT_ID = "client-id.apps.googleusercontent.com"
@@ -1086,6 +1089,96 @@ def test_a_code_exchanges_once(client, session):
     assert "re-authorise" in response.json()["error_description"]
 
 
+@pytest.mark.parametrize(
+    "grant_types",
+    [("authorization_code", "refresh_token"), ("authorization_code",)],
+    ids=["with-refresh", "without-refresh"],
+)
+def test_a_replayed_code_revokes_its_whole_family_including_after_rotation(client, session, grant_types):
+    """OAuth 2.1 §4.1.3: a second valid exchange of a spent code revokes every token from that sign-in."""
+    registered = _register(client, grant_types=grant_types)
+    code = _seed_code(session, registered["client_id"], "verifier")
+    form = {"code": code, "client_id": registered["client_id"], "code_verifier": "verifier"}
+    first = _token(client, **form).json()
+    latest = (
+        _refresh(client, first["refresh_token"], registered["client_id"]).json() if "refresh_token" in first else first
+    )
+    first_claims = auth.decode_jwt(first["access_token"], audience="mcp")
+    latest_claims = auth.decode_jwt(latest["access_token"], audience="mcp")
+    assert auth.is_revoked(first_claims) is False
+    assert auth.is_revoked(latest_claims) is False
+
+    replay = _token(client, **form)
+
+    assert replay.status_code == 400
+    assert replay.json()["error"] == "invalid_grant"
+    assert "re-authorise" in replay.json()["error_description"]
+    assert auth.is_revoked(first_claims) is True
+    assert auth.is_revoked(latest_claims) is True
+    if "refresh_token" in latest:
+        assert _refresh(client, latest["refresh_token"], registered["client_id"]).status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("override", "expected_status"),
+    [
+        ({"code_verifier": "wrong-verifier"}, 400),
+        ({"code_verifier": ""}, 400),
+        ({"redirect_uri": "https://other.example.test/callback"}, 400),
+        ({"client_id": "other-client"}, 400),
+        ({"client_secret": "wrong-secret"}, 401),
+    ],
+    ids=["wrong-verifier", "empty-verifier", "wrong-redirect", "wrong-client", "wrong-secret"],
+)
+def test_an_invalid_replay_of_a_spent_code_is_refused_and_leaves_tokens_live(
+    client, session, override, expected_status
+):
+    registered = _register(client, auth_method="client_secret_post")
+    code = _seed_code(session, registered["client_id"], "verifier")
+    form = {
+        "code": code,
+        "client_id": registered["client_id"],
+        "code_verifier": "verifier",
+        "client_secret": registered["client_secret"],
+    }
+    first = _token(client, **form).json()
+    first_claims = auth.decode_jwt(first["access_token"], audience="mcp")
+
+    refused = _token(client, **{**form, **override})
+
+    assert refused.status_code == expected_status
+    assert auth.is_revoked(first_claims) is False
+    assert _token(client, **form).status_code == 400
+    assert auth.is_revoked(first_claims) is True
+
+
+@pytest.mark.parametrize(
+    "override",
+    [{"code_verifier": "wrong-verifier"}, {"redirect_uri": "https://client.example.test/other"}],
+    ids=["wrong-verifier", "wrong-redirect"],
+)
+def test_a_code_mismatch_still_burns_the_code(racing_client, session, override):
+    registered = _register(racing_client, redirect_uris=(CLIENT_REDIRECT, "https://client.example.test/other"))
+    code = _seed_code(session, registered["client_id"], "verifier")
+    form = {"code": code, "client_id": registered["client_id"], "code_verifier": "verifier"}
+
+    assert _token(racing_client, **{**form, **override}).status_code == 400
+    assert _token(racing_client, **form).status_code == 400
+
+
+def test_a_full_refresh_token_store_leaves_the_code_redeemable(racing_client, session, monkeypatch):
+    registered = _register(racing_client)
+    code = _seed_code(session, registered["client_id"], "verifier")
+    form = {"code": code, "client_id": registered["client_id"], "code_verifier": "verifier"}
+
+    monkeypatch.setattr(mcp_oauth, "mcp_refresh_tokens", replace(mcp_refresh_tokens, max_entries=0))
+    assert _token(racing_client, **form).status_code == 503
+
+    monkeypatch.setattr(mcp_oauth, "mcp_refresh_tokens", mcp_refresh_tokens)
+    redeemed = _token(racing_client, **form)
+    assert redeemed.status_code == 200, redeemed.text
+
+
 def test_a_wrong_verifier_fails_pkce(client, session):
     registered = _register(client)
     code = _seed_code(session, registered["client_id"], "the-right-verifier")
@@ -1325,10 +1418,10 @@ def test_a_rotation_at_the_live_cap_is_not_refused_but_a_new_sign_in_is(client, 
     assert refused.json() == {"detail": "Server is at capacity; try again later"}
 
 
-def test_two_concurrent_redeems_of_one_code_yield_exactly_one_token(racing_client, session, monkeypatch):
+def test_two_concurrent_redeems_of_one_code_yield_one_token_and_revoke_the_family(racing_client, session, monkeypatch):
     registered = _register(racing_client)
     code = _seed_code(session, registered["client_id"], "verifier")
-    _racing_peek(monkeypatch, mcp_auth_codes)
+    stop_racing = _racing_peek(monkeypatch, mcp_auth_codes)
 
     def redeem(client):
         return _token(client, code=code, client_id=registered["client_id"], code_verifier="verifier")
@@ -1336,8 +1429,49 @@ def test_two_concurrent_redeems_of_one_code_yield_exactly_one_token(racing_clien
     responses = _race(racing_client, [redeem, redeem])
 
     assert sorted(response.status_code for response in responses) == [200, 400]
+    won = next(response for response in responses if response.status_code == 200)
     lost = next(response for response in responses if response.status_code == 400)
     assert lost.json()["error"] == "invalid_grant"
+    stop_racing()
+    assert auth.is_revoked(auth.decode_jwt(won.json()["access_token"], audience="mcp")) is True
+    assert _refresh(racing_client, won.json()["refresh_token"], registered["client_id"]).status_code == 400
+
+
+def test_a_replay_arriving_before_the_winner_stores_its_family_still_revokes(racing_client, session, monkeypatch):
+    """The winner holds the code's row lock until the family commits, so a replay that arrives in
+    between waits on that lock and then sees the committed family to revoke."""
+    registered = _register(racing_client)
+    code = _seed_code(session, registered["client_id"], "verifier")
+    winner_consumed = threading.Event()
+    loser_blocked = threading.Event()
+    real_issue = mcp_oauth._issue_tokens
+
+    def slow_issue(db_session, *args, **kwargs):
+        winner_consumed.set()
+        deadline = time.monotonic() + 15
+        while not is_blocking_another(db_session):
+            assert time.monotonic() < deadline, "the replay never waited on the winner's code lock"
+            time.sleep(0.01)
+        loser_blocked.set()
+        return real_issue(db_session, *args, **kwargs)
+
+    monkeypatch.setattr(mcp_oauth, "_issue_tokens", slow_issue)
+
+    def redeem():
+        return _token(racing_client, code=code, client_id=registered["client_id"], code_verifier="verifier")
+
+    with ThreadPoolExecutor(2) as pool:
+        winner = pool.submit(redeem)
+        assert winner_consumed.wait(10)
+        loser = pool.submit(redeem)
+        won = winner.result(timeout=30)
+        lost = loser.result(timeout=30)
+
+    assert loser_blocked.is_set()
+    assert won.status_code == 200
+    assert lost.status_code == 400
+    assert lost.json()["error"] == "invalid_grant"
+    assert auth.is_revoked(auth.decode_jwt(won.json()["access_token"], audience="mcp")) is True
 
 
 def test_two_concurrent_redeems_of_one_refresh_token_yield_one_token_and_revoke_the_family(
