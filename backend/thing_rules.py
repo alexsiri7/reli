@@ -59,6 +59,14 @@ class FieldTooLarge(Refused):
     """Raised when a write exceeds one of the bounds above. The message names the field and the bound."""
 
 
+class InvalidEdge(Refused):
+    """Raised by :func:`relate` and :func:`record_preference` for an edge the read path would misread (#1696)."""
+
+
+class PreferenceNotRecordable(Refused):
+    """Raised by :func:`record_preference` for a preference with no scope or no evidence."""
+
+
 def check_text(name: str, value: str | None, limit: int) -> None:
     if value is not None and len(value) > limit:
         raise FieldTooLarge(f"{name} is {len(value)} characters; the most a {name} may hold is {limit}")
@@ -231,7 +239,7 @@ def check_rejection_kept(thing_id: uuid.UUID, current_tags: Sequence[str], new_t
 def check_edge_shape(source_id: uuid.UUID, target_id: uuid.UUID, relationship_type: RelationshipType) -> None:
     """Refuse a self-loop of any type: it drops the Thing from the tree, or blocks it forever."""
     if source_id == target_id:
-        raise ValueError(f"a {relationship_type.value} edge cannot run from Thing {source_id} to itself")
+        raise InvalidEdge(f"a {relationship_type.value} edge cannot run from Thing {source_id} to itself")
 
 
 #: The internal tags an ``EvidenceFor`` source may not carry. ``#Observation`` is absent because an
@@ -267,10 +275,10 @@ def normalise_preference(title: str, scope: str, evidence_ids: Iterable[uuid.UUI
     """
     scope = _stripped_scope(scope)
     if not scope:
-        raise ValueError("a preference must declare the scope it applies to")
+        raise PreferenceNotRecordable("a preference must declare the scope it applies to")
     check_text("scope", scope, MAX_SCOPE_CHARS)
     check_thing_fields(title=title)
     wanted = list(dict.fromkeys(evidence_ids))
     if not wanted:
-        raise ValueError("a preference with no evidence is not recordable")
+        raise PreferenceNotRecordable("a preference with no evidence is not recordable")
     return scope, wanted

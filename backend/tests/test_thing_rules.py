@@ -24,6 +24,8 @@ from backend.thing_rules import (
     MAX_SCOPE_CHARS,
     MAX_TITLE_CHARS,
     FieldTooLarge,
+    InvalidEdge,
+    PreferenceNotRecordable,
     backfill_defaults,
     capture_defaults,
     check_edge_shape,
@@ -158,7 +160,7 @@ def test_a_thing_that_is_not_a_heartbeat_may_be_archived_and_retagged():
 
 @pytest.mark.parametrize("relationship_type", list(RelationshipType))
 def test_an_edge_cannot_run_from_a_thing_to_itself(relationship_type):
-    with pytest.raises(ValueError, match="itself"):
+    with pytest.raises(InvalidEdge, match="itself"):
         check_edge_shape(THING, THING, relationship_type)
 
     check_edge_shape(THING, OTHER, relationship_type)
@@ -184,7 +186,7 @@ def test_a_preference_keeps_its_scopes_case_and_its_evidence_in_order_once():
 
 @pytest.mark.parametrize("scope", ["", "   ", "\t\n"])
 def test_a_preference_must_declare_a_scope(scope):
-    with pytest.raises(ValueError, match="scope"):
+    with pytest.raises(PreferenceNotRecordable, match="scope"):
         normalise_preference("ok", scope, [THING])
 
 
@@ -194,15 +196,14 @@ def test_a_preference_scope_is_bounded():
 
 
 def test_a_preference_with_no_evidence_is_not_recordable():
-    with pytest.raises(ValueError, match="no evidence"):
+    with pytest.raises(PreferenceNotRecordable, match="no evidence"):
         normalise_preference("ok", "scheduling", [])
 
 
 def test_a_preference_title_is_checked_after_its_scope_and_before_its_evidence():
     long_title = "t" * (MAX_TITLE_CHARS + 1)
-    with pytest.raises(ValueError, match="scope") as refused:
+    with pytest.raises(PreferenceNotRecordable, match="scope"):
         normalise_preference(long_title, " ", [THING])
-    assert not isinstance(refused.value, FieldTooLarge)
     with pytest.raises(FieldTooLarge, match="title"):
         normalise_preference(long_title, "scheduling", [])
 
@@ -219,6 +220,6 @@ def test_the_read_and_the_write_floor_agree_on_a_blank_scope():
         try:
             normalise_preference("ok", scope, [THING])
             written = True
-        except ValueError:
+        except PreferenceNotRecordable:
             written = False
         assert written is has_recordable_scope({"scope": scope}), repr(scope)
