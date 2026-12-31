@@ -1010,11 +1010,30 @@ def test_a_client_that_did_not_register_refresh_token_gets_no_refresh_token(clie
     assert "refresh_token" not in response.json()
     claims = auth.admit(response.json()["access_token"], audience="mcp")
     assert claims["email"] == "owner@example.com"
-    assert "fid" not in claims
-    assert session.exec(select(func.count()).select_from(McpRefreshTokenRecord)).one() == 0
+    [row] = session.exec(select(McpRefreshTokenRecord)).all()
+    assert row.family_id == claims["fid"]
+    assert claims["exp"] <= row.expires_at.timestamp() <= claims["exp"] + 60
     session.rollback()
     promoted = cleanup_and_get(session, mcp_registered_clients, registered["client_id"])["expires_at"]
     assert promoted > datetime.now(UTC) + timedelta(seconds=mcp_oauth.UNUSED_CLIENT_TTL_SECONDS)
+
+
+def test_deleting_the_family_of_a_client_that_cannot_refresh_ends_its_access_token(client, session):
+    registered = _register(client, grant_types=["authorization_code"])
+    tokens = []
+    for code in ("first-code", "second-code"):
+        _seed_code(session, registered["client_id"], "verifier", code=code)
+        issued = _token(client, code=code, client_id=registered["client_id"], code_verifier="verifier").json()
+        tokens.append(issued["access_token"])
+    family_id = auth.admit(tokens[0], audience="mcp")["fid"]
+
+    session.execute(text("DELETE FROM mcp_refresh_tokens WHERE family_id = :f"), {"f": family_id})
+    session.commit()
+
+    with pytest.raises(auth.CredentialRefused) as refused:
+        auth.admit(tokens[0], audience="mcp")
+    assert refused.value.reason is auth.Refusal.REVOKED
+    assert auth.admit(tokens[1], audience="mcp")["fid"] != family_id
 
 
 def test_a_refresh_grant_is_refused_for_a_client_that_did_not_register_refresh_token(client, session):

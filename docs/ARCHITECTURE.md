@@ -173,8 +173,8 @@ which `backend/main.py` calls **last** because its fallback answers every unmatc
   earliest-consumed first, so they never block issuance (#1804). `mcp_users`, the account a live
   refresh token names by `user_id` (#1825), is not a capped store: only an allowlisted account gets
   a row, and the next sign-in or revocation forgets an account no live refresh token names. A
-  registration lives an hour until the owner signs in
-  through it, then as long as its refresh family. Above them, `backend/rate_limit.py`
+  registration lives an hour until the owner signs in through it, then until thirty days after that
+  sign-in. Above them, `backend/rate_limit.py`
   limits each caller per tier; [CLAUDE.md](../CLAUDE.md) (*Rate limiting*) describes the tiers and keys.
 - `/api` — `_WebViewAuthMiddleware` in `backend/api.py` requires the `__Host-reli_session` cookie:
   an `aud="web"` JWT the Google sign-in in `backend/auth.py` sets after the allowlist check, and

@@ -178,8 +178,8 @@ def create_jwt(subject: str, email: str, audience: str, family_id: str | None = 
     ``WEB_JWT_EXPIRY_SECONDS`` as *audience* says, issued by this deploy's ``base_url()`` and named
     by the ``jti`` that :func:`is_revoked` looks up.
 
-    An MCP access token issued under a tracked refresh family carries it as ``fid``, which
-    :func:`is_revoked` checks is still live.
+    An MCP access token carries its family as ``fid``, which :func:`is_revoked` checks is still
+    live.
     """
     issued_at = int(datetime.now(UTC).timestamp())
     claims = {
@@ -219,10 +219,9 @@ def decode_jwt(token: str, audience: str) -> dict[str, Any]:
 
 def is_revoked(claims: dict[str, Any]) -> bool:
     """Whether logout ended the token *claims* were decoded from, or, for an MCP access token that
-    names a refresh family, that family is gone: revoked on reuse, on an allowlist failure, by the
-    manual ``DELETE`` in CLAUDE.md, or past its deadline (#1808). A token naming no family comes
-    from a client that did not register the ``refresh_token`` grant, which has no family to revoke
-    and no way to refresh, so only the ``jti`` list above ends it.
+    names a family, that family is gone: revoked on reuse, on an allowlist failure, by the manual
+    ``DELETE`` in CLAUDE.md, or past its deadline (#1808). Every MCP access token now names a
+    family; one without ``fid`` predates #1977, is admitted, and expires within its hour.
     """
     with open_db_session() as session:
         if cleanup_and_get(session, revoked_tokens, str(claims["jti"])) is not None:

@@ -192,10 +192,18 @@ credential is presented, not just at the Google callback (#1693): `web_session` 
 cookie and the `/mcp` bearer check refuses an access token whose email has left the list, so a live
 JWT stops working on its next request rather than when it expires. It is also checked on every token
 issuance in `mcp_oauth.py`, so it cuts off a connector's existing refresh chain — the next refresh
-exchange is refused and the whole family is deleted. To
-revoke one connector while leaving the account able to sign in to others,
-`DELETE FROM mcp_refresh_tokens WHERE family_id = '<family_id>'` against `DATABASE_URL`.
-That also refuses the connector's live access token on its next `/mcp` request, because the token
+exchange is refused and the whole family is deleted. To revoke one connector while leaving the
+account able to sign in to others, find its family (`client_name` is whatever the client called
+itself, and each sign-in is its own family, so a connector may have several to delete):
+
+```sql
+SELECT DISTINCT t.family_id, t.client_id, c.client_name
+FROM mcp_refresh_tokens t LEFT JOIN mcp_registered_clients c ON c.client_id = t.client_id
+```
+
+and run `DELETE FROM mcp_refresh_tokens WHERE family_id = '<family_id>'` against `DATABASE_URL`.
+That also refuses the connector's live access token on its next `/mcp` request — including a
+connector that never registered the `refresh_token` grant (#1977) — because every MCP access token
 names its family in an `fid` claim and the bearer check finds no row for it (#1808); the same holds
 when reuse detection or the allowlist re-check deletes a family.
 `mcp_refresh_tokens` and `mcp_auth_codes` hold SHA-256 digests of the credentials, not the
@@ -270,7 +278,7 @@ or `key=addr`, never the address or subject; a `key=user` line on the scheduled-
 Underneath the limiter the stores stay structurally bounded: the three a caller without a
 credential can write to (`mcp_registered_clients`, `mcp_oauth_sessions`, `web_oauth_sessions`)
 evict the row nearest expiry at their cap rather than refusing, a registration lives an hour until
-the owner signs in through it and then as long as its refresh family, and every body under
+the owner signs in through it and then until thirty days after that sign-in, and every body under
 `/oauth/` is capped at `MAX_BODY_BYTES` before it is read whole. What a flood can still do is
 displace an unfinished flow that races it — a set-up or a sign-in started while it runs — and a used
 registration inside its final hour; what it cannot do is outlast itself or reach a connector with

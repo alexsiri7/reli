@@ -20,7 +20,7 @@ row nearest expiry to make room, so a flood can displace other unfinished flows 
 owner out for longer than it lasts; the three only a signed-in account can write to — authorization
 codes, refresh tokens and revoked tokens — refuse with :class:`StoreFullError`, because evicting
 there would revoke a live session to admit a new one, or bring a revoked one back. A registration
-lives an hour until a token is minted for it, then as long as the refresh family it serves. Only
+lives an hour until a token is minted for it, then until thirty days after that sign-in. Only
 ``mcp_refresh_tokens`` keeps rows that are no longer redeemable: a consumed token stays until it
 expires or until the pool of consumed tokens is full, the earliest-consumed going first, and it
 never counts against the refusing cap on live tokens (#1804).
@@ -146,7 +146,9 @@ class McpRefreshTokenRecord(SQLModel, table=True):
     authorization-code exchange, which all share ``family_id``. Keyed by the token's digest, not the
     token. A live row names its account only by ``user_id`` into ``mcp_users`` (#1825), and consuming
     it nulls ``user_id`` (#1715): recognising a replay needs no account, so a consumed row no longer
-    says whose it was.
+    says whose it was. A client that did not register the ``refresh_token`` grant also gets a row,
+    keyed by a token never handed out and expiring with its access token, so the family can be
+    revoked per connector (#1977).
     """
 
     __tablename__ = "mcp_refresh_tokens"

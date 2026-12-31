@@ -1268,8 +1268,7 @@ def test_mcp_endpoint_refuses_a_jwt_whose_refresh_family_is_past_its_deadline(cl
 
 
 def test_mcp_endpoint_admits_a_jwt_that_names_no_refresh_family(client, session, secret_key):
-    """What a client that did not register the ``refresh_token`` grant holds: it cannot refresh, so
-    refusing it for want of a family would end it from its first request."""
+    """Tokens issued before #1977 carry no ``fid``; they stay admitted until their hour runs out."""
     token = auth.create_jwt("1234567890", "owner@example.com", audience="mcp")
 
     assert client.post("/mcp/", json=_TOOLS_LIST, headers=_bearer(token)).status_code == 200

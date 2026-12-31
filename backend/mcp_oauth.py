@@ -16,12 +16,11 @@ the connector re-authorises. The identity step is Google's: a client never holds
 and a token is only ever minted for an account in ``ALLOWED_EMAILS`` — re-checked on every
 issuance, not just at sign-in, so removing an email cuts off its refresh chain. Rotation preserves
 the family's original expiry rather than renewing it, so a family cannot outlive its sign-in by
-refreshing indefinitely. A registration lives an hour until its first token is minted, then exactly
-as long as that family; the stores a caller without a credential can write to evict their row
-nearest expiry rather than refuse, so a flood of registrations or sign-in starts displaces other
+refreshing indefinitely. A registration lives an hour until its first token is minted, then until
+thirty days after that sign-in; the stores a caller without a credential can write to evict their
+row nearest expiry rather than refuse, so a flood of registrations or sign-in starts displaces other
 unfinished flows and nothing else. The JWT is the only credential ``/mcp`` accepts, and it lives an
-hour: when the client holds a refresh family, the token names it, and revoking the family ends it
-on its next request.
+hour: it always names its family, and revoking the family ends it on its next request.
 """
 
 from __future__ import annotations
@@ -68,7 +67,8 @@ SESSION_TTL_SECONDS = 60 * 10
 # RFC 6819 §4.1.1: an authorization code lives just long enough to be exchanged.
 AUTH_CODE_TTL_SECONDS = 60
 REFRESH_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30
-# The life of a registration the owner has signed in through: that of the refresh family it serves.
+# The life of a registration the owner has signed in through: thirty days from the sign-in (matching
+# a refreshable family; an access-only family lives an hour while its registration stays promoted).
 CLIENT_TTL_SECONDS = REFRESH_TOKEN_TTL_SECONDS
 # Until then a registration lives an hour — longer than any sign-in it can host (a ten-minute
 # session plus a one-minute code), short enough that eviction reaches an unused registration long
@@ -620,21 +620,22 @@ def _issue_tokens(
     refreshable: bool,
     user_id: str | None = None,
 ) -> IssuedTokens:
-    """An access token and, when *refreshable*, a fresh refresh token for *grant*.
+    """An access token, a tracked family row, and — when *refreshable* — a refresh token for *grant*.
 
     Re-checks ``ALLOWED_EMAILS`` here, not just at the Google callback, so an account removed
     after sign-in cannot keep rolling its refresh token forward — this covers both grant types,
-    since both end here. *expires_at* is the family's deadline: fresh from the code exchange,
-    carried forward on rotation rather than renewed. The client's registration is promoted to that
-    deadline once the tokens are stored and not before — a client that may not refresh is promoted
-    too, since it signs in again through the same registration: a refused issuance leaves it at its
-    grace hour, the allowlist check above has already passed, so only an allowed account holds a
-    registration past its first hour, and the move is only ever later (``GREATEST``), so a second
-    family never shortens it. The access token names *family_id* only when *refreshable*: a client
-    that never gets a tracked family has nothing for :func:`auth.is_revoked` to check, so its token
-    rides out its hour on the ``jti`` list alone, same as before #1808. The refresh token names its
-    account by *user_id* into ``mcp_users``, never by its identity (#1825): a rotation carries the
-    consumed token's *user_id* forward, and a code exchange, which has none, records the account.
+    since both end here. *expires_at* is the registration's promoted deadline and, when
+    *refreshable*, the family's deadline: fresh from the code exchange, carried forward on rotation
+    rather than renewed. The client's registration is promoted to that deadline once the row is
+    stored and not before — a client that may not refresh is promoted too, since it signs in again
+    through the same registration: a refused issuance leaves it at its grace hour, the allowlist
+    check above has already passed, so only an allowed account holds a registration past its first
+    hour, and the move is only ever later (``GREATEST``), so a second family never shortens it. The
+    access token always names *family_id*; for a client that may not refresh, the row is keyed by a
+    token nobody is given and expires with the access token, so the family can be revoked but never
+    redeemed (#1977). The row names its account by *user_id* into ``mcp_users``, never by its
+    identity (#1825): a rotation carries the consumed token's *user_id* forward, and a code exchange,
+    which has none, records the account.
 
     Raises:
         _TokenError: ``invalid_grant`` when the account has left ``ALLOWED_EMAILS``.
@@ -648,27 +649,24 @@ def _issue_tokens(
             revoked,
         )
         raise _invalid_grant(auth.ACCOUNT_NOT_ALLOWED)
-    access_token = auth.create_jwt(
-        grant.subject, grant.email, audience=auth.MCP_AUDIENCE, family_id=family_id if refreshable else None
+    access_token = auth.create_jwt(grant.subject, grant.email, audience=auth.MCP_AUDIENCE, family_id=family_id)
+    refresh_token = secrets.token_urlsafe(32)
+    cleanup_and_store(
+        session,
+        mcp_refresh_tokens,
+        refresh_token,
+        {
+            "user_id": user_id or remember_user(session, grant.subject, grant.email),
+            "client_id": grant.client_id,
+            "scope": grant.scope,
+            "family_id": family_id,
+            "expires_at": expires_at
+            if refreshable
+            else datetime.now(UTC) + timedelta(seconds=auth.MCP_JWT_EXPIRY_SECONDS),
+        },
     )
-    refresh_token = None
-    if refreshable:
-        refresh_token = secrets.token_urlsafe(32)
-        user_id = user_id or remember_user(session, grant.subject, grant.email)
-        cleanup_and_store(
-            session,
-            mcp_refresh_tokens,
-            refresh_token,
-            {
-                "user_id": user_id,
-                "client_id": grant.client_id,
-                "scope": grant.scope,
-                "family_id": family_id,
-                "expires_at": expires_at,
-            },
-        )
     extend_expiry(session, mcp_registered_clients, grant.client_id, expires_at)
-    return IssuedTokens(access_token, refresh_token, grant.scope, auth.MCP_JWT_EXPIRY_SECONDS)
+    return IssuedTokens(access_token, refresh_token if refreshable else None, grant.scope, auth.MCP_JWT_EXPIRY_SECONDS)
 
 
 def _authenticated_grant(
