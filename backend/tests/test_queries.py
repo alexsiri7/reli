@@ -312,6 +312,21 @@ def test_children_returns_targets_of_child_of_edges(session):
     assert children(session, child.id) == []
 
 
+def test_children_lists_a_child_once_however_many_child_of_edges_it_has(session):
+    parent = _thing(session, "parent")
+    child = _thing(session, "child")
+    for _ in range(2):
+        relate(
+            session,
+            actor=Actor.USER,
+            source_thing_id=parent.id,
+            target_thing_id=child.id,
+            relationship_type=RelationshipType.CHILD_OF,
+        )
+
+    assert _titles(children(session, parent.id)) == ["child"]
+
+
 def test_children_ignores_other_relationship_types(session):
     parent = _thing(session, "parent")
     other = _thing(session, "other")
