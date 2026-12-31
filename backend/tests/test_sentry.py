@@ -322,8 +322,8 @@ def test_strip_auth_flow_request_keeps_event_with_unparseable_url(url):
 
 def test_secret_bearing_prefixes_follow_the_auth_router():
     """The auth prefix is the router's own, not a copy that a rename would leave behind."""
-    from backend.auth import router
     from backend.sentry import _SECRET_BEARING_PREFIXES
+    from backend.web_sign_in import router
 
     assert _SECRET_BEARING_PREFIXES == ("/oauth/", router.prefix + "/")
     assert router.prefix == "/api/auth"

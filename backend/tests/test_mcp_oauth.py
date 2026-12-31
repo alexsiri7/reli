@@ -1,6 +1,6 @@
 """The authorization server at /oauth/* and /.well-known/*: discovery, registration, PKCE, tokens.
 
-Built onto a fresh ``FastAPI()`` with ``auth.router`` and ``mcp_oauth.router``, ``auth.open_db_session``
+Built onto a fresh ``FastAPI()`` with ``web_sign_in.router`` and ``mcp_oauth.router``, ``auth.open_db_session``
 (the one session both routers run in) bound to the fixture session, and the Basic check applied — so
 every request below also proves the exemption. Google is ``httpx.MockTransport`` throughout; nothing opens a socket.
 
@@ -27,7 +27,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, text
 from sqlmodel import Session, select
 
-from backend import auth, google_login, mcp_oauth, web_view_auth
+from backend import auth, google_login, mcp_oauth, web_sign_in, web_view_auth
 from backend.config import settings
 from backend.db_engine import get_engine
 from backend.google_login import s256_challenge
@@ -71,7 +71,7 @@ def client(session, monkeypatch, sign_in_settings):
 
     monkeypatch.setattr(auth, "open_db_session", _fixture_session)
     app = FastAPI()
-    app.include_router(auth.router)
+    app.include_router(web_sign_in.router)
     app.include_router(mcp_oauth.router)
     web_view_auth.add_web_view_auth(app)
     return TestClient(app, follow_redirects=False)
@@ -81,7 +81,7 @@ def client(session, monkeypatch, sign_in_settings):
 def racing_client(session, sign_in_settings):
     """The same app on the production ``auth.open_db_session``, so two requests run on two connections."""
     app = FastAPI()
-    app.include_router(auth.router)
+    app.include_router(web_sign_in.router)
     app.include_router(mcp_oauth.router)
     web_view_auth.add_web_view_auth(app)
     return TestClient(app, follow_redirects=False)

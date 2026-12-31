@@ -179,7 +179,8 @@ which `backend/main.py` calls **last** because its fallback answers every unmatc
   sign-in. Above them, `backend/rate_limit.py`
   limits each caller per tier; [CLAUDE.md](../CLAUDE.md) (*Rate limiting*) describes the tiers and keys.
 - `/api` — `_WebViewAuthMiddleware` in `backend/api.py` requires the `__Host-reli_session` cookie:
-  an `aud="web"` JWT the Google sign-in in `backend/auth.py` sets after the allowlist check, and
+  an `aud="web"` JWT the Google sign-in in `backend/web_sign_in.py` sets after the allowlist check
+  (validated by `backend/auth.py`), and
   the only credential, since #1471 retired the HTTP Basic password that used to sit beside it. One path
   is public: `/api/auth/` — the sign-in, its callback, `me` and `logout` — because it is how a
   browser gets a session. #1484 removed the unauthenticated `GET /api/heartbeats` that used to stand

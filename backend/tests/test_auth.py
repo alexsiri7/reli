@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 from sqlmodel import select
 
-from backend import auth, google_login, web_view_auth
+from backend import auth, google_login, web_sign_in, web_view_auth
 from backend.config import settings
 from backend.oauth_state import (
     RevokedTokenRecord,
@@ -56,7 +56,7 @@ def client(session, monkeypatch, sign_in_settings):
 
     monkeypatch.setattr(auth, "open_db_session", _fixture_session)
     app = FastAPI()
-    app.include_router(auth.router)
+    app.include_router(web_sign_in.router)
     web_view_auth.add_web_view_auth(app)
     return TestClient(app, follow_redirects=False)
 
@@ -338,7 +338,7 @@ def test_a_cancellation_logs_a_bounded_prefix_of_the_error(client, session, goog
         response = client.get(
             "/api/auth/google/callback",
             params={
-                "error": "x" * auth.MAX_CALLBACK_PARAM_LENGTH,
+                "error": "x" * web_sign_in.MAX_CALLBACK_PARAM_LENGTH,
                 "state": "server-state" if branch == "mcp" else "web-state",
             },
             headers=_flow_cookie() if branch == "mcp" else _web_flow_cookie(),
@@ -353,7 +353,7 @@ def test_a_cancellation_logs_a_bounded_prefix_of_the_error(client, session, goog
 def test_the_callback_refuses_a_parameter_over_the_length_bound_and_keeps_the_flow(client, session, google, param):
     _seed_web_flow(session)
     seen = google(lambda request: httpx.Response(500))
-    params = {"code": "google-code", "state": "web-state", param: "x" * (auth.MAX_CALLBACK_PARAM_LENGTH + 1)}
+    params = {"code": "google-code", "state": "web-state", param: "x" * (web_sign_in.MAX_CALLBACK_PARAM_LENGTH + 1)}
 
     response = client.get("/api/auth/google/callback", params=params)
 
@@ -429,7 +429,7 @@ def test_a_callback_in_a_browser_that_did_not_approve_the_flow_is_refused_in_pla
     response = client.get("/api/auth/google/callback", params={**params, "state": state}, headers=headers)
 
     assert response.status_code == 400
-    assert response.json()["detail"] == auth.NOT_THIS_BROWSER
+    assert response.json()["detail"] == web_sign_in.NOT_THIS_BROWSER
     assert "location" not in response.headers
     assert seen == []
     assert cleanup_and_get(session, mcp_oauth_sessions, state) is None
@@ -615,7 +615,7 @@ def test_a_web_callback_in_a_browser_that_did_not_start_the_sign_in_is_refused_i
     response = client.get("/api/auth/google/callback", params={**params, "state": state}, headers=headers)
 
     assert response.status_code == 400
-    assert response.json()["detail"] == auth._NOT_STARTED_HERE
+    assert response.json()["detail"] == web_sign_in._NOT_STARTED_HERE
     assert "location" not in response.headers
     assert "set-cookie" not in response.headers
     assert seen == []

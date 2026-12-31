@@ -7,7 +7,7 @@ Implements the MCP authorization spec
 - ``GET  /.well-known/oauth-authorization-server`` — RFC 8414
 - ``POST /oauth/register``                          — RFC 7591 dynamic client registration
 - ``GET  /oauth/authorize``                         — sends the browser to Google, then back to the
-  client with an authorization code via :func:`backend.auth.google_callback`
+  client with an authorization code via :func:`backend.web_sign_in.google_callback`
 - ``POST /oauth/token``                             — code or refresh token for an ``aud="mcp"`` JWT
 
 PKCE is mandatory and only ``S256`` is accepted; refresh tokens rotate on every use, and presenting
@@ -506,7 +506,7 @@ def oauth_authorize_confirm(request: Request, server_state: str = Form(...)) -> 
 
 
 def finish_sign_in(session: Session, flow: dict[str, Any], code: str, error: str) -> RedirectResponse:
-    """The MCP branch of :func:`backend.auth.google_callback`: an authorization code for the client, or why not.
+    """The MCP branch of :func:`backend.web_sign_in.google_callback`: an authorization code for the client, or why not.
 
     A cancelled sign-in or an account outside the allowlist is delivered to the client's redirect
     URI as an ``access_denied`` error (RFC 6749 §4.1.2.1), because that is where the person is.
