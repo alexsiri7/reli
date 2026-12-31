@@ -10,9 +10,10 @@ Implements the MCP authorization spec
   client with an authorization code via :func:`backend.web_sign_in.google_callback`
 - ``POST /oauth/token``                             — code or refresh token for an ``aud="mcp"`` JWT
 
-PKCE is mandatory and only ``S256`` is accepted; refresh tokens rotate on every use, and presenting
-one that has already been rotated away revokes every token from that sign-in (OAuth 2.1 §4.3.1), so
-the connector re-authorises. The identity step is Google's: a client never holds a shared secret,
+PKCE is mandatory and only ``S256`` is accepted; presenting an authorization code a second time with
+a valid exchange revokes every token from that sign-in (OAuth 2.1 §4.1.3), and refresh tokens rotate
+on every use, with presenting one that has already been rotated away revoking its family too
+(OAuth 2.1 §4.3.1), so the connector re-authorises. The identity step is Google's: a client never holds a shared secret,
 and a token is only ever minted for an account in ``ALLOWED_EMAILS`` — re-checked on every
 issuance, not just at sign-in, so removing an email cuts off its refresh chain. Rotation preserves
 the family's original expiry rather than renewing it, so a family cannot outlive its sign-in by
@@ -29,6 +30,7 @@ family ends it on its next request.
 from __future__ import annotations
 
 import html
+import json
 import logging
 import secrets
 import uuid
@@ -46,11 +48,10 @@ from sqlmodel import Session
 from . import auth, google_login
 from .config import settings
 from .oauth_state import (
-    Store,
     StoreFullError,
     cleanup_and_get,
-    cleanup_and_pop,
     cleanup_and_store,
+    consume_auth_code,
     consume_refresh_token,
     credential_digest,
     extend_expiry,
@@ -58,6 +59,7 @@ from .oauth_state import (
     mcp_oauth_sessions,
     mcp_refresh_tokens,
     mcp_registered_clients,
+    refresh_family_is_live,
     remember_user,
     revoke_refresh_token_family,
     user_identity,
@@ -592,7 +594,7 @@ class _Grant(NamedTuple):
 
 
 class _ConsumedCode(NamedTuple):
-    """A row :func:`cleanup_and_pop` took from ``mcp_auth_codes``."""
+    """A row :func:`consume_auth_code` took from ``mcp_auth_codes``."""
 
     grant: _Grant
     redirect_uri: str
@@ -696,29 +698,23 @@ def _issue_tokens(
     return IssuedTokens(access_token, refresh_token if refreshable else None, grant.scope, auth.MCP_JWT_EXPIRY_SECONDS)
 
 
-def _authenticated_grant(
-    session: Session, store: Store, key: str, client_id: str, client_secret: str, gone: str
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The grant under *key*, not yet consumed, and the registration of the client it was issued to,
-    once that client has authenticated.
+def _authenticated_holder(
+    session: Session, grant: dict[str, Any], client_id: str, client_secret: str
+) -> dict[str, Any]:
+    """The registration of the client *grant* was issued to, once that client has authenticated.
 
     The client is authenticated before the grant is consumed (RFC 6749 §3.2.1 puts client
     authentication ahead of processing the grant), so a wrong secret leaves a still-valid code or
     refresh token for its holder to redeem instead of burning it. The grant is bound to the client
-    that asked for it, so an injected code exchanges for nothing. Each exchange then consumes the
-    grant its own way, and only what that consume returns may mint a token: for a refresh token
-    the row found here may already be consumed.
+    that asked for it, so an injected code exchanges for nothing.
 
     Raises:
-        _TokenError: ``invalid_grant`` when the grant is gone or belongs to another client;
+        _TokenError: ``invalid_grant`` when the grant belongs to another client;
             ``invalid_client`` from :func:`_authenticated_client`.
     """
-    grant = cleanup_and_get(session, store, key)
-    if grant is None:
-        raise _invalid_grant(gone)
     if not client_id or client_id != grant["client_id"]:
         raise _invalid_grant("client_id mismatch: re-authorise the connector")
-    return grant, _authenticated_client(session, client_id, client_secret)
+    return _authenticated_client(session, client_id, client_secret)
 
 
 def _exchange_refresh_token(session: Session, refresh_token: str, client_id: str, client_secret: str) -> IssuedTokens:
@@ -732,9 +728,10 @@ def _exchange_refresh_token(session: Session, refresh_token: str, client_id: str
     """
     if not refresh_token:
         raise _invalid_grant("refresh_token is required")
-    grant, client = _authenticated_grant(
-        session, mcp_refresh_tokens, refresh_token, client_id, client_secret, gone=_REFRESH_TOKEN_GONE
-    )
+    grant = cleanup_and_get(session, mcp_refresh_tokens, refresh_token)
+    if grant is None:
+        raise _invalid_grant(_REFRESH_TOKEN_GONE)
+    client = _authenticated_holder(session, grant, client_id, client_secret)
     if not _may_refresh(client):
         raise _TokenError(
             400, "unauthorized_client", "This client did not register the refresh_token grant: re-authorise it"
@@ -768,27 +765,63 @@ def _exchange_refresh_token(session: Session, refresh_token: str, client_id: str
     )
 
 
+def _family_of_exchange(code: str, redirect_uri: str, client_id: str, code_verifier: str) -> str:
+    return credential_digest(json.dumps(["mcp-family", code, redirect_uri, client_id, code_verifier]))
+
+
+def _refuse_spent_code(session: Session, family_id: str, client_id: str, client_secret: str) -> _TokenError:
+    if not refresh_family_is_live(session, family_id):
+        return _invalid_grant(_CODE_GONE)
+    _authenticated_client(session, client_id, client_secret)
+    revoked = revoke_refresh_token_family(session, family_id)
+    logger.warning(
+        "MCP OAuth: authorization code reuse for client %s — revoked %d token(s) in its family", client_id, revoked
+    )
+    return _invalid_grant(
+        "Authorization code already used: every token from that sign-in is revoked, re-authorise the connector"
+    )
+
+
+def _code_mismatch(consumed: _ConsumedCode, redirect_uri: str, code_verifier: str) -> _TokenError | None:
+    if redirect_uri != consumed.redirect_uri:
+        return _invalid_grant("redirect_uri mismatch: re-authorise the connector")
+    if consumed.code_challenge_method == "S256":
+        if not code_verifier:
+            return _invalid_grant("code_verifier is required")
+        if google_login.s256_challenge(code_verifier) != consumed.code_challenge:
+            return _invalid_grant("PKCE verification failed: re-authorise the connector")
+    return None
+
+
 def _exchange_authorization_code(
     session: Session, code: str, redirect_uri: str, client_id: str, client_secret: str, code_verifier: str
 ) -> IssuedTokens:
-    _, client = _authenticated_grant(session, mcp_auth_codes, code, client_id, client_secret, gone=_CODE_GONE)
-    row = cleanup_and_pop(session, mcp_auth_codes, code)
+    """Exchange *code* for tokens; a valid exchange presented twice revokes its whole family (OAuth 2.1 §4.1.3).
+
+    Nothing may commit between :func:`consume_auth_code` and the family's :func:`cleanup_and_store`
+    inside :func:`_issue_tokens`: the two commit together, which is what lets a concurrent exchange
+    of the same code see and revoke the family. A redirect URI or PKCE mismatch commits explicitly
+    so the code stays burned; an allowlist refusal commits through :func:`revoke_refresh_token_family`,
+    which burns it too; a full refresh-token store rolls back in :func:`cleanup_and_store`, leaving
+    the code redeemable within its 60 seconds.
+    """
+    family_id = _family_of_exchange(code, redirect_uri, client_id, code_verifier)
+    grant = cleanup_and_get(session, mcp_auth_codes, code)
+    if grant is None:
+        raise _refuse_spent_code(session, family_id, client_id, client_secret)
+    client = _authenticated_holder(session, grant, client_id, client_secret)
+    row = consume_auth_code(session, code)
     if row is None:
-        raise _invalid_grant(_CODE_GONE)
+        raise _refuse_spent_code(session, family_id, client_id, client_secret)
     consumed = _ConsumedCode.of(row)
-    if redirect_uri != consumed.redirect_uri:
-        raise _invalid_grant("redirect_uri mismatch: re-authorise the connector")
-
-    if consumed.code_challenge_method == "S256":
-        if not code_verifier:
-            raise _invalid_grant("code_verifier is required")
-        if google_login.s256_challenge(code_verifier) != consumed.code_challenge:
-            raise _invalid_grant("PKCE verification failed: re-authorise the connector")
-
+    mismatch = _code_mismatch(consumed, redirect_uri, code_verifier)
+    if mismatch is not None:
+        session.commit()
+        raise mismatch
     return _issue_tokens(
         session,
         consumed.grant,
-        family_id=str(uuid.uuid4()),
+        family_id=family_id,
         expires_at=datetime.now(UTC) + timedelta(seconds=REFRESH_TOKEN_TTL_SECONDS),
         refreshable=_may_refresh(client),
     )

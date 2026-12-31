@@ -261,11 +261,12 @@ def cleanup_and_store(session: Session, store: Store, key: str, values: dict[str
     the same transaction. A non-evicting store warns on each insert that takes it to
     ``NEARLY_FULL`` of its cap.
 
-    A refusal rolls back rather than committing, purge included: the session may be carrying the
-    flushed consume of :func:`consume_refresh_token`, and committing it here would leave a token
-    the caller never got to replace marked consumed, so its retry reads as a replay (#1537). For
-    ``mcp_refresh_tokens`` a rotation frees the live slot it fills, so only a new family can be
-    refused.
+    A refusal rolls back rather than committing, purge included: the session may be carrying an
+    uncommitted consume from :func:`consume_refresh_token` or :func:`consume_auth_code`, and
+    committing it here would leave a grant the caller never got to exchange spent — a refresh
+    token's retry reading as a replay (#1537), or an authorization code lost instead of retryable
+    within its 60 seconds. For ``mcp_refresh_tokens`` a rotation frees the live slot it fills, so
+    only a new family can be refused.
 
     Raises:
         StoreFullError: The store holds ``max_entries`` live rows and does not evict.
@@ -327,12 +328,7 @@ def cleanup_and_get(session: Session, store: Store, key: str) -> dict[str, Any] 
     return None if record is None else record.model_dump()
 
 
-def cleanup_and_pop(session: Session, store: Store, key: str) -> dict[str, Any] | None:
-    """The live row under *key* as a dict, deleted in the same statement.
-
-    Read and delete are one ``DELETE … RETURNING``, so of any number of concurrent callers exactly
-    one gets the row and every other answers ``None``.
-    """
+def _pop_uncommitted(session: Session, store: Store, key: str) -> dict[str, Any] | None:
     key = _stored_key(store, key)
     _purge_expired(session, store)
     table = store.model.__table__  # type: ignore[attr-defined]
@@ -345,8 +341,29 @@ def cleanup_and_pop(session: Session, store: Store, key: str) -> dict[str, Any] 
         .mappings()
         .one_or_none()
     )
-    session.commit()
     return None if row is None else dict(row)
+
+
+def cleanup_and_pop(session: Session, store: Store, key: str) -> dict[str, Any] | None:
+    """The live row under *key* as a dict, deleted in the same statement.
+
+    Read and delete are one ``DELETE … RETURNING``, so of any number of concurrent callers exactly
+    one gets the row and every other answers ``None``.
+    """
+    row = _pop_uncommitted(session, store, key)
+    session.commit()
+    return row
+
+
+def consume_auth_code(session: Session, code: str) -> dict[str, Any] | None:
+    """The live authorization code under *code* as a dict, deleted in the same statement.
+
+    Does not commit: the delete commits together with the new family in :func:`cleanup_and_store`,
+    and nothing may commit in between. A concurrent exchange of the same code blocks on this row's
+    lock until that commit, then sees the code gone and finds the family live to revoke. A caller
+    that refuses the code must commit explicitly so the code stays burned.
+    """
+    return _pop_uncommitted(session, mcp_auth_codes, code)
 
 
 def extend_expiry(session: Session, store: Store, key: str, expires_at: datetime) -> None:
@@ -375,7 +392,7 @@ def consume_refresh_token(session: Session, refresh_token: str) -> dict[str, Any
     returned carries the ``user_id`` the token named, read from the row as it stood before the
     update, and the stored row no longer does.
 
-    This is the one store function that does not commit: the rotation commits together with its
+    Like :func:`consume_auth_code`, this does not commit: the rotation commits together with its
     replacement in :func:`cleanup_and_store`, and nothing may commit in between. A concurrent
     exchange of the same token blocks on this row's lock until that commit, then finds the token
     consumed, and its :func:`revoke_refresh_token_family` sees the replacement too. A commit
@@ -411,14 +428,19 @@ def revoke_refresh_token_family(session: Session, family_id: str) -> int:
     Deleting the rows also ends every access token minted under the family, on its next request,
     through :func:`refresh_family_is_live` (#1808), and forgets the family's account once no live
     token names it.
+
+    Repeats the delete until it removes no row: under READ COMMITTED a delete that waited on an
+    in-flight rotation's row lock has a snapshot predating the replacement row that rotation
+    committed, so a single delete would leave the replacement live.
     """
     table = McpRefreshTokenRecord.__table__  # type: ignore[attr-defined]
-    revoked = session.execute(
-        delete(McpRefreshTokenRecord).where(table.c.family_id == family_id).returning(table.c.refresh_token)
-    ).all()
+    statement = delete(McpRefreshTokenRecord).where(table.c.family_id == family_id).returning(table.c.refresh_token)
+    revoked = 0
+    while deleted := session.execute(statement).all():
+        revoked += len(deleted)
     _forget_orphaned_users(session)
     session.commit()
-    return len(revoked)
+    return revoked
 
 
 def refresh_family_is_live(session: Session, family_id: str) -> bool:

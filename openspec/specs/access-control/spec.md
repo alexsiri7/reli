@@ -45,7 +45,7 @@ The MCP endpoint SHALL be protected by an OAuth 2.1 authorization server that a 
 - THEN the connector can call Reli's tools
 
 #### Scenario: Refresh family revoked while an access token is live
-- GIVEN an unexpired MCP access token whose refresh family is revoked — by refresh-token reuse or by deleting the family's rows
+- GIVEN an unexpired MCP access token whose refresh family is revoked — by refresh-token reuse, by authorization-code reuse or by deleting the family's rows
 - WHEN the token is next presented
 - THEN the request is refused with 401 and the detail says to refresh or re-authorise
 
@@ -53,6 +53,12 @@ The MCP endpoint SHALL be protected by an OAuth 2.1 authorization server that a 
 - GIVEN an unexpired access token of a connector that did not register the refresh grant
 - WHEN its family's rows are deleted and the token is next presented
 - THEN the request is refused with 401 and says to re-authorise
+
+#### Scenario: Authorization code redeemed twice
+- GIVEN an authorization code that has already been exchanged for tokens
+- WHEN the same valid exchange is presented again
+- THEN it is refused, every token from that sign-in stops working, and the answer says to re-authorise
+- AND a presentation with a wrong verifier, redirect address, client or secret is refused and revokes nothing
 
 ### Requirement: Redirect hosts can be restricted by allowlist
 
