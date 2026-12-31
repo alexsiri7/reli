@@ -41,9 +41,11 @@ from .thing_rules import (
     MAX_TAGS,
     MAX_TITLE_CHARS,
     FieldTooLarge,
+    HeartbeatProtected,
     InvalidEdge,
     PreferenceNotRecordable,
     Refused,
+    RejectionProtected,
     backfill_defaults,
     capture_defaults,
     check_edge_shape,
@@ -118,16 +120,8 @@ class DuplicateRelationship(Refused):
         super().__init__(message)
 
 
-class HeartbeatProtected(Refused):
-    """Raised by :func:`update_thing` for a write that would hide a missed scheduled run (#1704, #1806)."""
-
-
 class NotAPreference(Refused):
     """Raised when a preference function names a Thing that exists but is not tagged ``#Preference``."""
-
-
-class RejectionProtected(Refused):
-    """Raised by :func:`update_thing` for a tags write that would drop ``REJECTED_TAG`` (#1807)."""
 
 
 def _snapshot(record: ThingRecord | RelationshipRecord) -> dict[str, Any]:

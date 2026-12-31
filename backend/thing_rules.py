@@ -67,6 +67,14 @@ class PreferenceNotRecordable(Refused):
     """Raised by :func:`record_preference` for a preference with no scope or no evidence."""
 
 
+class HeartbeatProtected(Refused):
+    """Raised by :func:`update_thing` for a write that would hide a missed scheduled run (#1704, #1806)."""
+
+
+class RejectionProtected(Refused):
+    """Raised by :func:`update_thing` for a tags write that would drop ``REJECTED_TAG`` (#1807)."""
+
+
 def check_text(name: str, value: str | None, limit: int) -> None:
     if value is not None and len(value) > limit:
         raise FieldTooLarge(f"{name} is {len(value)} characters; the most a {name} may hold is {limit}")
@@ -210,14 +218,14 @@ def check_heartbeat_kept(
     if SCHEDULED_TASK_TAG not in current_tags:
         return
     if active is False:
-        raise ValueError(f"Thing {thing_id} is a {SCHEDULED_TASK_TAG} heartbeat and cannot be archived")
+        raise HeartbeatProtected(f"Thing {thing_id} is a {SCHEDULED_TASK_TAG} heartbeat and cannot be archived")
     if new_tags is not None and SCHEDULED_TASK_TAG not in new_tags:
-        raise ValueError(f"Thing {thing_id} is a {SCHEDULED_TASK_TAG} heartbeat and must keep that tag")
+        raise HeartbeatProtected(f"Thing {thing_id} is a {SCHEDULED_TASK_TAG} heartbeat and must keep that tag")
     if checkin_date is not None:
         today = (now if now is not None else datetime.now(UTC)).astimezone(OWNER_TIMEZONE).date()
         latest = today + timedelta(days=HEARTBEAT_MAX_DAYS_AHEAD)
         if checkin_date > latest:
-            raise ValueError(
+            raise HeartbeatProtected(
                 f"Thing {thing_id} is a {SCHEDULED_TASK_TAG} heartbeat and its checkin_date cannot be later "
                 f"than {latest.isoformat()}"
             )
@@ -230,7 +238,7 @@ def check_rejection_kept(thing_id: uuid.UUID, current_tags: Sequence[str], new_t
     preference back in the model, journalled under whoever wrote the list.
     """
     if REJECTED_TAG in current_tags and new_tags is not None and REJECTED_TAG not in new_tags:
-        raise ValueError(f"Thing {thing_id} is a rejected preference and must keep {REJECTED_TAG}")
+        raise RejectionProtected(f"Thing {thing_id} is a rejected preference and must keep {REJECTED_TAG}")
 
 
 # --- Edges (#1696) ---------------------------------------------------------------
@@ -251,7 +259,7 @@ _NOT_EVIDENCE_TAGS = tuple(tag for tag in INTERNAL_TAGS if tag != OBSERVATION_TA
 def check_evidence_source(thing_id: uuid.UUID, tags: Iterable[str]) -> None:
     internal = [tag for tag in tags if tag in _NOT_EVIDENCE_TAGS]
     if internal:
-        raise ValueError(f"Thing {thing_id} is tagged {', '.join(internal)} and cannot stand as evidence")
+        raise InvalidEdge(f"Thing {thing_id} is tagged {', '.join(internal)} and cannot stand as evidence")
 
 
 # --- Preferences (#1410) ---------------------------------------------------------

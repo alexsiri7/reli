@@ -24,6 +24,7 @@ from backend.thing_rules import (
     MAX_SCOPE_CHARS,
     MAX_TITLE_CHARS,
     FieldTooLarge,
+    HeartbeatProtected,
     InvalidEdge,
     PreferenceNotRecordable,
     backfill_defaults,
@@ -142,7 +143,7 @@ def test_the_backfill_marks_only_a_bare_capture_new_and_only_once():
     [(None, False, "archived"), (["#Other"], None, "keep that tag"), ([], True, "keep that tag")],
 )
 def test_a_heartbeat_cannot_be_archived_or_lose_its_tag(new_tags, active, refusal):
-    with pytest.raises(ValueError, match=refusal):
+    with pytest.raises(HeartbeatProtected, match=refusal):
         check_heartbeat_kept(THING, [SCHEDULED_TASK_TAG], new_tags, active)
 
 
@@ -168,7 +169,7 @@ def test_an_edge_cannot_run_from_a_thing_to_itself(relationship_type):
 
 @pytest.mark.parametrize("tag", [tag for tag in INTERNAL_TAGS if tag != OBSERVATION_TAG])
 def test_relis_own_records_cannot_stand_as_evidence(tag):
-    with pytest.raises(ValueError, match=re.escape(tag)):
+    with pytest.raises(InvalidEdge, match=re.escape(tag)):
         check_evidence_source(THING, ["#Meeting", tag])
 
 
