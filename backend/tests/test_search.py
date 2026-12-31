@@ -43,6 +43,19 @@ def test_a_thing_is_embedded_once_and_again_only_when_its_text_changes(tools, fa
     assert _titles(found) == ["Porto trip"]
 
 
+def test_a_reused_embedding_still_scores_a_meaning_only_match(tools, fake_embedder):
+    create_thing(actor="claude_interactive", title="creatures learn")
+    first = search_things(query="characters adapt")
+    fake_embedder.calls.clear()
+
+    second = search_things(query="characters adapt")
+
+    assert _sent(fake_embedder) == ["characters adapt"]
+    assert _titles(second) == ["creatures learn"]
+    assert second["by_meaning"] is True
+    assert second["result"][0]["score"] == first["result"][0]["score"]
+
+
 def test_existing_things_are_embedded_in_batches_once(tools, fake_embedder, monkeypatch):
     monkeypatch.setattr(embeddings, "BATCH_SIZE", 2)
     for title in ("Lisbon trip", "Lisbon flat", "Lisbon tiles"):
@@ -72,7 +85,9 @@ def test_a_failure_part_way_keeps_the_batches_already_embedded(tools, fake_embed
         return fake_embedder(texts)
 
     monkeypatch.setattr(embeddings, "embed", down_after_the_first_batch)
-    assert search_things(query="Lisbon")["by_meaning"] is False
+    partial = search_things(query="Lisbon")
+    assert partial["by_meaning"] is False
+    assert set(_titles(partial)) == titles
     first_batch = set(fake_embedder.calls[1])
 
     monkeypatch.setattr(embeddings, "embed", fake_embedder)
