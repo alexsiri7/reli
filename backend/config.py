@@ -36,15 +36,10 @@ def parse_networks(cidrs: str) -> tuple[IPNetwork, ...]:
 def _parse_host_entry(entry: str) -> str:
     if any(ch.isspace() or not ch.isprintable() for ch in entry):
         raise ValueError(f"invalid host: {entry!r}")
-    if entry.startswith(".") or entry.endswith("."):
+    if entry.endswith("."):
         raise ValueError(f"invalid host: {entry!r}")
     is_ipv6 = entry.startswith("[") and entry.endswith("]")
-    if is_ipv6:
-        try:
-            ipaddress.IPv6Address(entry[1:-1])
-        except ValueError as invalid:
-            raise ValueError(f"invalid host: {entry!r}") from invalid
-    elif ":" in entry:
+    if not is_ipv6 and ":" in entry:
         raise ValueError(f"must be a bare hostname: {entry!r}")
     try:
         url = AnyUrl(f"https://{entry}/")
