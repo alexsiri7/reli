@@ -59,6 +59,22 @@ class FieldTooLarge(Refused):
     """Raised when a write exceeds one of the bounds above. The message names the field and the bound."""
 
 
+class InvalidEdge(Refused):
+    """Raised for an edge the read path would misread (#1696)."""
+
+
+class PreferenceNotRecordable(Refused):
+    """Raised by :func:`normalise_preference` for a preference with no scope or no evidence."""
+
+
+class HeartbeatProtected(Refused):
+    """Raised by :func:`check_heartbeat_kept` for a write that would hide a missed scheduled run (#1704, #1806)."""
+
+
+class RejectionProtected(Refused):
+    """Raised by :func:`check_rejection_kept` for a tags write that would drop ``REJECTED_TAG`` (#1807)."""
+
+
 def check_text(name: str, value: str | None, limit: int) -> None:
     if value is not None and len(value) > limit:
         raise FieldTooLarge(f"{name} is {len(value)} characters; the most a {name} may hold is {limit}")
@@ -93,7 +109,7 @@ def _check_urls(urls: Mapping[str, str] | None) -> None:
         except ValueError:
             parts = None
         if parts is None or parts.scheme not in ("http", "https") or not parts.netloc:
-            raise ValueError(f"urls[{name!r}] must be an absolute http or https URL with a host, not {url!r}")
+            raise Refused(f"urls[{name!r}] must be an absolute http or https URL with a host, not {url!r}")
 
 
 def check_thing_fields(
@@ -118,7 +134,7 @@ def check_thing_fields(
             check_text("tag", tag, MAX_TAG_CHARS)
     # NaN and infinity sort unpredictably in every priority-ordered listing, and Postgres stores both.
     if priority is not None and not math.isfinite(priority):
-        raise ValueError(f"priority must be a finite number, not {priority}")
+        raise Refused(f"priority must be a finite number, not {priority}")
 
 
 # --- Captures (#1516) ------------------------------------------------------------
@@ -202,14 +218,14 @@ def check_heartbeat_kept(
     if SCHEDULED_TASK_TAG not in current_tags:
         return
     if active is False:
-        raise ValueError(f"Thing {thing_id} is a {SCHEDULED_TASK_TAG} heartbeat and cannot be archived")
+        raise HeartbeatProtected(f"Thing {thing_id} is a {SCHEDULED_TASK_TAG} heartbeat and cannot be archived")
     if new_tags is not None and SCHEDULED_TASK_TAG not in new_tags:
-        raise ValueError(f"Thing {thing_id} is a {SCHEDULED_TASK_TAG} heartbeat and must keep that tag")
+        raise HeartbeatProtected(f"Thing {thing_id} is a {SCHEDULED_TASK_TAG} heartbeat and must keep that tag")
     if checkin_date is not None:
         today = (now if now is not None else datetime.now(UTC)).astimezone(OWNER_TIMEZONE).date()
         latest = today + timedelta(days=HEARTBEAT_MAX_DAYS_AHEAD)
         if checkin_date > latest:
-            raise ValueError(
+            raise HeartbeatProtected(
                 f"Thing {thing_id} is a {SCHEDULED_TASK_TAG} heartbeat and its checkin_date cannot be later "
                 f"than {latest.isoformat()}"
             )
@@ -222,7 +238,7 @@ def check_rejection_kept(thing_id: uuid.UUID, current_tags: Sequence[str], new_t
     preference back in the model, journalled under whoever wrote the list.
     """
     if REJECTED_TAG in current_tags and new_tags is not None and REJECTED_TAG not in new_tags:
-        raise ValueError(f"Thing {thing_id} is a rejected preference and must keep {REJECTED_TAG}")
+        raise RejectionProtected(f"Thing {thing_id} is a rejected preference and must keep {REJECTED_TAG}")
 
 
 # --- Edges (#1696) ---------------------------------------------------------------
@@ -231,7 +247,7 @@ def check_rejection_kept(thing_id: uuid.UUID, current_tags: Sequence[str], new_t
 def check_edge_shape(source_id: uuid.UUID, target_id: uuid.UUID, relationship_type: RelationshipType) -> None:
     """Refuse a self-loop of any type: it drops the Thing from the tree, or blocks it forever."""
     if source_id == target_id:
-        raise ValueError(f"a {relationship_type.value} edge cannot run from Thing {source_id} to itself")
+        raise InvalidEdge(f"a {relationship_type.value} edge cannot run from Thing {source_id} to itself")
 
 
 #: The internal tags an ``EvidenceFor`` source may not carry. ``#Observation`` is absent because an
@@ -243,7 +259,7 @@ _NOT_EVIDENCE_TAGS = tuple(tag for tag in INTERNAL_TAGS if tag != OBSERVATION_TA
 def check_evidence_source(thing_id: uuid.UUID, tags: Iterable[str]) -> None:
     internal = [tag for tag in tags if tag in _NOT_EVIDENCE_TAGS]
     if internal:
-        raise ValueError(f"Thing {thing_id} is tagged {', '.join(internal)} and cannot stand as evidence")
+        raise InvalidEdge(f"Thing {thing_id} is tagged {', '.join(internal)} and cannot stand as evidence")
 
 
 # --- Preferences (#1410) ---------------------------------------------------------
@@ -259,7 +275,7 @@ def has_recordable_scope(notes: Mapping[str, str]) -> bool:
 
 
 def normalise_preference(title: str, scope: str, evidence_ids: Iterable[uuid.UUID]) -> tuple[str, list[uuid.UUID]]:
-    """The scope and evidence a preference is recorded with, or ``ValueError`` if it is not recordable.
+    """The scope and evidence a preference is recorded with, or :class:`PreferenceNotRecordable`.
 
     Evidence is required: a preference nobody can trace back to specific moments is the confidence
     float this design exists to avoid. The same evidence given twice counts once, because strength
@@ -267,10 +283,10 @@ def normalise_preference(title: str, scope: str, evidence_ids: Iterable[uuid.UUI
     """
     scope = _stripped_scope(scope)
     if not scope:
-        raise ValueError("a preference must declare the scope it applies to")
+        raise PreferenceNotRecordable("a preference must declare the scope it applies to")
     check_text("scope", scope, MAX_SCOPE_CHARS)
     check_thing_fields(title=title)
     wanted = list(dict.fromkeys(evidence_ids))
     if not wanted:
-        raise ValueError("a preference with no evidence is not recordable")
+        raise PreferenceNotRecordable("a preference with no evidence is not recordable")
     return scope, wanted
