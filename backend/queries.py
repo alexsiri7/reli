@@ -292,7 +292,6 @@ def children(session: Session, thing_id: uuid.UUID) -> list[ThingRecord]:
     """
     statement = (
         select(ThingRecord)
-        .distinct()
         .join(RelationshipRecord, col(RelationshipRecord.target_thing_id) == col(ThingRecord.id))
         .where(
             col(RelationshipRecord.source_thing_id) == thing_id,
