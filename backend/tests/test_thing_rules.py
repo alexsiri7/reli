@@ -17,6 +17,8 @@ from backend.db_models import (
     PREFERENCE_TAG,
     REJECTED_TAG,
     SCHEDULED_TASK_TAG,
+    USER_ANCHOR_ID,
+    USER_TAG,
     RelationshipType,
 )
 from backend.tests.test_architecture import BACKEND
@@ -36,6 +38,7 @@ from backend.thing_rules import (
     check_edge_shape,
     check_evidence_source,
     check_heartbeat_kept,
+    check_rejection_edge_kept,
     check_rejection_kept,
     check_thing_fields,
     default_checkin_date,
@@ -182,10 +185,50 @@ def test_a_rejected_preference_cannot_lose_its_tag(new_tags):
         check_rejection_kept(THING, [PREFERENCE_TAG, REJECTED_TAG], new_tags)
 
 
+def test_a_rejected_preference_cannot_lose_its_preference_tag():
+    with pytest.raises(RejectionProtected, match=re.escape(PREFERENCE_TAG)):
+        check_rejection_kept(THING, [PREFERENCE_TAG, REJECTED_TAG], [REJECTED_TAG])
+
+
+@pytest.mark.parametrize(
+    "new_notes",
+    [{"scope": "planning"}, {"scope": ""}, {"scope": "   "}, {"other": "note"}, {}],
+)
+def test_a_rejected_preference_cannot_change_or_drop_its_scope(new_notes):
+    with pytest.raises(RejectionProtected, match="scope"):
+        check_rejection_kept(THING, [PREFERENCE_TAG, REJECTED_TAG], None, {"scope": "scheduling"}, new_notes)
+
+
 def test_a_rejected_preference_takes_writes_that_keep_or_omit_its_tags():
     check_rejection_kept(THING, [PREFERENCE_TAG, REJECTED_TAG], [PREFERENCE_TAG, REJECTED_TAG, "#Kept"])
     check_rejection_kept(THING, [PREFERENCE_TAG, REJECTED_TAG], None)
-    check_rejection_kept(THING, [PREFERENCE_TAG], [])
+    check_rejection_kept(
+        THING,
+        [PREFERENCE_TAG, REJECTED_TAG],
+        None,
+        {"scope": "scheduling"},
+        {"scope": "scheduling", "why": "owner said no"},
+    )
+    check_rejection_kept(THING, [PREFERENCE_TAG], [], {"scope": "scheduling"}, {"scope": "planning"})
+
+
+def test_a_rejected_preference_cannot_lose_its_anchor_edge():
+    with pytest.raises(RejectionProtected, match=re.escape(USER_TAG)):
+        check_rejection_edge_kept(USER_ANCHOR_ID, THING, RelationshipType.RELATED_TO, [PREFERENCE_TAG, REJECTED_TAG])
+
+
+def test_a_rejected_preference_cannot_lose_an_evidence_edge():
+    with pytest.raises(RejectionProtected, match=RelationshipType.EVIDENCE_FOR.value):
+        check_rejection_edge_kept(OTHER, THING, RelationshipType.EVIDENCE_FOR, [PREFERENCE_TAG, REJECTED_TAG])
+
+
+def test_other_edges_and_unrejected_preferences_may_still_be_unrelated():
+    check_rejection_edge_kept(OTHER, THING, RelationshipType.RELATED_TO, [PREFERENCE_TAG, REJECTED_TAG])
+    for relationship_type in (RelationshipType.REFERENCES, RelationshipType.CHILD_OF, RelationshipType.BLOCKS):
+        check_rejection_edge_kept(USER_ANCHOR_ID, THING, relationship_type, [PREFERENCE_TAG, REJECTED_TAG])
+        check_rejection_edge_kept(OTHER, THING, relationship_type, [PREFERENCE_TAG, REJECTED_TAG])
+    check_rejection_edge_kept(USER_ANCHOR_ID, THING, RelationshipType.RELATED_TO, [PREFERENCE_TAG])
+    check_rejection_edge_kept(OTHER, THING, RelationshipType.EVIDENCE_FOR, [PREFERENCE_TAG])
 
 
 # --- Edges -----------------------------------------------------------------

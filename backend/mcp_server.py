@@ -248,8 +248,8 @@ def update_thing(
     refused whole, naming the field.
 
     Archiving is not done here — use archive_thing, so there is one journalled way to retire a
-    Thing. A tags write that drops #ScheduledTask from a heartbeat is refused.
-    So is one that drops #Rejected from a rejected preference.
+    Thing. A tags write that drops #ScheduledTask from a heartbeat is refused. On a rejected
+    preference, dropping #Rejected or #Preference, or changing notes["scope"], is refused.
 
     Args:
         actor: 'claude_interactive' or 'claude_scheduled'. Required.
@@ -356,6 +356,8 @@ def relate(
 @_tool()
 def unrelate(actor: McpActor, relationship_id: uuid.UUID) -> dict[str, str]:
     """Remove a relationship and journal it. Both Things stay; only the edge goes.
+
+    Refuses removing the #User anchor edge or an EvidenceFor edge on a rejected preference.
 
     Args:
         actor: 'claude_interactive' or 'claude_scheduled'. Required.

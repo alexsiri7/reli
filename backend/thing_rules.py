@@ -20,8 +20,11 @@ from .db_models import (
     NEW_TAG,
     OBSERVATION_TAG,
     OWNER_TIMEZONE,
+    PREFERENCE_TAG,
     REJECTED_TAG,
     SCHEDULED_TASK_TAG,
+    USER_ANCHOR_ID,
+    USER_TAG,
     RelationshipType,
 )
 
@@ -72,7 +75,7 @@ class HeartbeatProtected(Refused):
 
 
 class RejectionProtected(Refused):
-    """Raised by :func:`check_rejection_kept` for a tags write that would drop ``REJECTED_TAG`` (#1807)."""
+    """Raised when a write would undo or hide a rejected preference (#1807, #1974)."""
 
 
 def check_text(name: str, value: str | None, limit: int) -> None:
@@ -231,14 +234,56 @@ def check_heartbeat_kept(
             )
 
 
-def check_rejection_kept(thing_id: uuid.UUID, current_tags: Sequence[str], new_tags: Sequence[str] | None) -> None:
-    """Refuse a tags write that drops ``REJECTED_TAG`` (#1807).
+def check_rejection_kept(
+    thing_id: uuid.UUID,
+    current_tags: Sequence[str],
+    new_tags: Sequence[str] | None,
+    current_notes: Mapping[str, str] | None = None,
+    new_notes: Mapping[str, str] | None = None,
+) -> None:
+    """Refuse a write that would undo or hide a rejected preference (#1807, #1974).
 
-    A rejection is the owner's correction and nothing undoes it: dropping the tag would put the
-    preference back in the model, journalled under whoever wrote the list.
+    A rejection is the owner's correction and nothing undoes it. Dropping ``REJECTED_TAG`` would
+    put the preference back in the live model; dropping ``PREFERENCE_TAG`` or changing
+    ``notes["scope"]`` would hide it from ``user_model(include_rejected=True)`` so a later
+    learning pass could record the same preference again.
     """
-    if REJECTED_TAG in current_tags and new_tags is not None and REJECTED_TAG not in new_tags:
-        raise RejectionProtected(f"Thing {thing_id} is a rejected preference and must keep {REJECTED_TAG}")
+    if REJECTED_TAG not in current_tags:
+        return
+    if new_tags is not None:
+        if REJECTED_TAG not in new_tags:
+            raise RejectionProtected(f"Thing {thing_id} is a rejected preference and must keep {REJECTED_TAG}")
+        if PREFERENCE_TAG in current_tags and PREFERENCE_TAG not in new_tags:
+            raise RejectionProtected(f"Thing {thing_id} is a rejected preference and must keep {PREFERENCE_TAG}")
+    if new_notes is not None:
+        current_scope = (current_notes or {}).get("scope")
+        if current_scope is not None and new_notes.get("scope") != current_scope:
+            raise RejectionProtected(f"Thing {thing_id} is a rejected preference and its scope cannot be changed")
+
+
+def check_rejection_edge_kept(
+    source_id: uuid.UUID,
+    target_id: uuid.UUID,
+    relationship_type: RelationshipType,
+    target_tags: Sequence[str],
+) -> None:
+    """Refuse removing the anchor or an evidence edge of a rejected preference (#1974).
+
+    ``user_model(include_rejected=True)`` requires the ``#User`` anchor's ``RelatedTo`` edge and
+    at least one ``EvidenceFor`` edge, and a rejection must leave the preference and its evidence
+    readable. Removing either edge would hide the rejection from the learning pass.
+    """
+    if REJECTED_TAG not in target_tags:
+        return
+    if relationship_type is RelationshipType.RELATED_TO and source_id == USER_ANCHOR_ID:
+        raise RejectionProtected(
+            f"Thing {target_id} is a rejected preference and its {USER_TAG} anchor edge cannot be removed"
+        )
+    if relationship_type is RelationshipType.EVIDENCE_FOR:
+        raise RejectionProtected(
+            f"Thing {target_id} is a rejected preference and its {RelationshipType.EVIDENCE_FOR.value} "
+            "edge cannot be removed"
+        )
 
 
 # --- Edges (#1696) ---------------------------------------------------------------
