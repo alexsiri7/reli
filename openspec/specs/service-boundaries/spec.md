@@ -94,15 +94,15 @@ CI SHALL install backend dependencies from the committed lockfile and refuse a l
 
 ### Requirement: Images are pulled by digest and kept patched
 
-Every base image the Dockerfile builds from or copies out of, and every container and service image a workflow job runs, SHALL be named by a content digest rather than a tag alone, because a tag can be repointed to other content without the file changing. Dependabot SHALL keep moving the Dockerfile's digests, and nothing in its configuration SHALL stop a patch update to them. A check SHALL fail the build if either does not hold.
+Every base image the Dockerfile builds from or copies out of, every container and service image a workflow job runs, and every third-party service image a compose file names, SHALL be named by a content digest rather than a tag alone, because a tag can be repointed to other content without the file changing. Dependabot SHALL keep moving the Dockerfile's and compose files' digests, and nothing in its configuration SHALL stop a patch update to them. A check SHALL fail the build if either does not hold.
 
 #### Scenario: An image pulled by its tag
-- GIVEN a Dockerfile or workflow that names an image by a tag with no digest
+- GIVEN a Dockerfile or workflow image, or a third-party compose service image, named by a tag with no digest
 - WHEN CI runs
 - THEN the gate fails naming that image
 
 #### Scenario: Dependabot told to skip patches to the base images
-- GIVEN a Dependabot configuration that ignores patch updates to the Dockerfile's images, or pauses their updates
+- GIVEN a Dependabot configuration that ignores patch updates to the Dockerfile's or compose files' images, or pauses their updates
 - WHEN CI runs
 - THEN the gate fails
 

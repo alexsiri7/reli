@@ -46,3 +46,17 @@ updates:
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "node"
         update-types: ["version-update:semver-major"]
+
+  # The compose files pin Postgres by tag@digest (#1984); this moves the digest so security
+  # patches still land while holding Postgres on 16 so existing data volumes stay readable.
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+    assignees:
+      - "alexsiri7"
+    ignore:
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
