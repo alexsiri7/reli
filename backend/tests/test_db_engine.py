@@ -116,15 +116,22 @@ def test_the_staging_compose_service_hides_the_docs_but_is_no_deploy():
     assert not [entry for entry in environment if entry.startswith(("PRODUCTION=", "RAILWAY_ENVIRONMENT_NAME="))]
 
 
+# Sentinels live here, not inline: a traceback echoes the source line that raised, so a literal in the
+# create call would appear in the log whether or not a parameter leaked into the error.
+_TITLE_SENTINEL = "zq-title-sentinel-7431"
+_NOTE_SENTINEL = "zq-note-sentinel-7431\x00"
+_URL_SENTINEL = "https://zq-link-sentinel-7431.example/leak"
+
+
 def _failed_create(session) -> DataError:
     """A real write the database refuses: a NUL is valid JSON but not JSONB text, so the notes fail."""
     with pytest.raises(DataError) as failure:
         service.create_thing(
             session,
             actor=Actor.CLAUDE_INTERACTIVE,
-            title="private title",
-            notes={"note": "private note\x00"},
-            urls={"link": "https://private.example/leak"},
+            title=_TITLE_SENTINEL,
+            notes={"note": _NOTE_SENTINEL},
+            urls={"link": _URL_SENTINEL},
         )
     session.rollback()
     return failure.value
@@ -143,4 +150,5 @@ def test_a_logged_database_error_does_not_carry_the_thing_it_was_writing(session
         logger.error("Exception in ASGI application", exc_info=_failed_create(session))
     assert "unsupported Unicode escape sequence" in caplog.text
     assert "SQL parameters hidden" in caplog.text
-    assert "private" not in caplog.text
+    for sentinel in (_TITLE_SENTINEL, _NOTE_SENTINEL.rstrip("\x00"), _URL_SENTINEL):
+        assert sentinel not in caplog.text

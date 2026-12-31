@@ -6,6 +6,7 @@ The last three tests walk a fresh database through the ``v4_hashed_credential_ke
 """
 
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
@@ -40,6 +41,7 @@ from backend.oauth_state import (
     user_identity,
     web_oauth_sessions,
 )
+from backend.tests.conftest import is_blocking_another
 
 
 def _client(expires_in=timedelta(days=30), **overrides):
@@ -217,9 +219,13 @@ def test_a_revocation_racing_a_new_sign_in_keeps_the_account_the_new_token_names
 
     with ThreadPoolExecutor(1) as pool:
         revoking = pool.submit(revoke)
-        deadline = datetime.now(UTC) + timedelta(seconds=30)
-        while not session.execute(text("SELECT count(*) FROM pg_locks WHERE NOT granted")).scalar_one():
-            assert datetime.now(UTC) < deadline, "the revocation never waited on the sign-in"
+        deadline = time.monotonic() + 15
+        while not is_blocking_another(session):
+            if revoking.done():
+                revoking.result()
+                pytest.fail("the revocation never waited on the sign-in")
+            assert time.monotonic() < deadline, "the revocation never waited on the sign-in"
+            time.sleep(0.01)
         cleanup_and_store(session, mcp_refresh_tokens, "token-2", _refresh_token("fam-2", user_id=owner))
         assert revoking.result(timeout=30) == 1
 

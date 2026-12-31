@@ -145,18 +145,35 @@ class TestFindDestructiveOps:
 class TestCheckPendingMigrations:
     """Integration-style tests using a mock ScriptDirectory."""
 
-    def test_allows_when_env_var_set(self, tmp_path, monkeypatch):
-        """ALLOW_DESTRUCTIVE_DDL=true bypasses the check entirely."""
-        monkeypatch.setenv("ALLOW_DESTRUCTIVE_DDL", "true")
-        mock_script_dir = MagicMock()
-        # Should not raise even with a mocked script dir
-        check_pending_migrations(mock_script_dir, current_heads=set())
+    @pytest.mark.parametrize("value", ["true", "TRUE", "True", "1", "yes", "YES"])
+    def test_env_var_override_allows_a_destructive_migration(self, tmp_path, monkeypatch, value):
+        """ALLOW_DESTRUCTIVE_DDL lets through a migration that is refused without it, in any case."""
+        migration_file = tmp_path / "abc123_drop_users.py"
+        migration_file.write_text(
+            textwrap.dedent("""\
+            from alembic import op
 
-    def test_env_var_case_insensitive(self, monkeypatch):
-        for value in ("TRUE", "True", "1", "yes", "YES"):
-            monkeypatch.setenv("ALLOW_DESTRUCTIVE_DDL", value)
-            mock_script_dir = MagicMock()
+            def upgrade():
+                op.drop_table('users')
+        """)
+        )
+
+        mock_rev = MagicMock()
+        mock_rev.revision = "abc123"
+        mock_rev.doc = "drop users"
+        mock_rev.path = str(migration_file)
+
+        mock_script_dir = MagicMock()
+        mock_script_dir.walk_revisions.return_value = [mock_rev]
+
+        monkeypatch.delenv("ALLOW_DESTRUCTIVE_DDL", raising=False)
+        with pytest.raises(DestructiveDDLFound):
             check_pending_migrations(mock_script_dir, current_heads=set())
+
+        monkeypatch.setenv("ALLOW_DESTRUCTIVE_DDL", value)
+
+        # Should not raise
+        check_pending_migrations(mock_script_dir, current_heads=set())
 
     def test_blocks_destructive_migration(self, tmp_path, monkeypatch):
         """A pending migration with drop_table should raise."""

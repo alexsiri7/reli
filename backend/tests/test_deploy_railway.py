@@ -116,6 +116,7 @@ def _deploy(
         },
         capture_output=True,
         text=True,
+        timeout=60,
     )
     log = (tmp_path / "log").read_text().splitlines() if (tmp_path / "log").exists() else []
     return result, log

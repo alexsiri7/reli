@@ -67,6 +67,7 @@ def _run_gate(bin_dir: Path, stage: str) -> subprocess.CompletedProcess:
         env={**os.environ, "PATH": str(bin_dir)},
         capture_output=True,
         text=True,
+        timeout=60,
     )
 
 

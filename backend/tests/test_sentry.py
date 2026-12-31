@@ -13,12 +13,15 @@ def _clear_sentry_env(monkeypatch):
 
 def test_init_sentry_noop_without_dsn():
     """init_sentry should be a no-op when SENTRY_DSN is empty."""
-    with patch("backend.sentry.settings") as mock_settings:
+    with (
+        patch("backend.sentry.settings") as mock_settings,
+        patch("backend.sentry.sentry_sdk") as mock_sdk,
+    ):
         mock_settings.SENTRY_DSN = ""
         from backend.sentry import init_sentry
 
-        # Should not raise
         init_sentry()
+        mock_sdk.init.assert_not_called()
 
 
 def test_init_sentry_calls_sdk_init():

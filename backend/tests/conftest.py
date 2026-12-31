@@ -41,6 +41,18 @@ def _rate_limits_out_of_the_way(monkeypatch):
         monkeypatch.setattr(settings, name, 10_000)
 
 
+def is_blocking_another(session, locktype=None) -> bool:
+    """Whether another connection is waiting on a lock this session's transaction holds."""
+    return session.execute(
+        text(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted"
+            " AND (CAST(:locktype AS text) IS NULL OR locktype = :locktype)"
+            " AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))"
+        ),
+        {"locktype": locktype},
+    ).scalar_one()
+
+
 class FakeEmbedder:
     """Stands in for ``backend.embeddings.embed`` in every test, so no test reaches the network.
 

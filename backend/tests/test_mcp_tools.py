@@ -148,6 +148,10 @@ def test_the_server_instructions_name_no_retired_google_tool(tool):
     assert tool not in (reli_mcp.instructions or "")
 
 
+def test_the_server_instructions_send_a_session_to_the_default_behaviour_first():
+    assert "Call get_initial_instructions before anything else" in reli_mcp.instructions
+
+
 @pytest.mark.parametrize("tool_name", sorted(WRITING_TOOLS))
 def test_every_writing_tool_requires_an_actor(tool_name):
     """No default means argument validation rejects a write before any tool body runs."""
@@ -832,6 +836,9 @@ def test_every_prompt_carries_the_preference_capture_convention(name):
     assert '"Move that to Thursday" on its own is not' in text
     assert '"Be blunter about money" is about money' in text
     assert "overrides the default voice" in text
+    assert "Evidence is required and must be Things" in text
+    assert "`get_user_model(include_rejected=true)` so you do not re-derive something the user already rejected" in text
+    assert "reinforce it with `add_preference_evidence` rather than recording it again" in text
 
 
 @pytest.mark.parametrize("name", sorted(PROMPT_SCOPES))
@@ -844,6 +851,12 @@ def test_every_prompt_carries_the_default_voice_and_its_guardrail(name):
     assert "Warm, direct, unhurried." in text
     assert "Lead with the answer." in text
     assert "Confidence of manner is never confidence of fact." in text
+    assert "rather than asking permission for what is inside your remit" in text
+    assert "gets named as such, once, and then you leave it" in text
+    assert "Warm without flattery." in text
+    assert "Brief by default" in text
+    assert "stay just as plain about what you have not checked" in text
+    assert "Say which two readings you could not separate" in text
 
 
 @pytest.mark.parametrize("name", sorted(PROMPT_SCOPES))
@@ -855,6 +868,8 @@ def test_every_prompt_states_what_a_checkin_date_means(name):
     assert "resolved without involving the user" in text
     assert "evidence, not a verdict" in text
     assert "when you cannot tell, the check-in is not resolved" in text
+    assert "Look through the Calendar and Gmail connectors attached to this session." in text
+    assert "A deadline that matters to the outside world belongs in `notes`, not in `checkin_date`" in text
 
 
 def test_capture_dates_the_user_s_own_to_do_like_anything_else():
@@ -941,6 +956,30 @@ def test_get_initial_instructions_follows_an_edit_to_a_shared_constant(monkeypat
 
     assert "## Sentinel section" in get_initial_instructions()
     assert "## Sentinel section" in _prompt_text("capture")
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        pytest.param(
+            "A Thing is anything the user would want to find again or would want you to follow up on", id="worth"
+        ),
+        pytest.param("Small talk and answers you gave are not Things.", id="not-worth"),
+        pytest.param(
+            "A title is the shortest phrase that identifies the Thing on a list of a hundred others.", id="title"
+        ),
+        pytest.param("Use the tags already on the Things `find_things` returns before inventing one", id="tags"),
+        pytest.param("Before creating, look for the Thing that already exists", id="relate"),
+        pytest.param("Set `checkin_date` whenever there is a date by which the world will have changed", id="date"),
+        pytest.param(
+            'Pass `actor="claude_interactive"` on every write while a person is in the conversation.', id="actor"
+        ),
+    ],
+)
+def test_the_default_behaviour_states_each_capture_rule(rule):
+    text = " ".join(get_initial_instructions().split())
+
+    assert rule in text
 
 
 def test_get_initial_instructions_takes_no_arguments():
