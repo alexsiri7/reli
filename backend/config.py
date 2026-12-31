@@ -13,7 +13,7 @@ import ipaddress
 from functools import lru_cache
 from typing import Annotated
 
-from pydantic import Field, field_validator
+from pydantic import AnyUrl, Field, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # RFC 7518 §3.2: an HMAC-SHA256 key shorter than the hash output is brute-forceable. A SECRET_KEY
@@ -27,6 +27,32 @@ IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 def parse_networks(cidrs: str) -> tuple[IPNetwork, ...]:
     """The comma-separated *cidrs*, parsed, with blanks dropped. A malformed entry raises ValueError."""
     return tuple(ipaddress.ip_network(entry.strip(), strict=False) for entry in cidrs.split(",") if entry.strip())
+
+
+@lru_cache(maxsize=8)
+def parse_hosts(hosts: str) -> frozenset[str]:
+    """The comma-separated *hosts*, normalized and lower-cased, with blanks dropped.
+
+    Each entry must be a bare hostname — no scheme, path, non-default port, userinfo or wildcard.
+    A malformed entry, or a non-blank string that names no host, raises ``ValueError``.
+    """
+    entries = [entry.strip() for entry in hosts.split(",") if entry.strip()]
+    if not entries:
+        if hosts.strip():
+            raise ValueError("must name at least one host when non-blank")
+        return frozenset()
+    parsed: set[str] = set()
+    for entry in entries:
+        if "*" in entry:
+            raise ValueError(f"wildcard host is not allowed: {entry!r}")
+        try:
+            url = AnyUrl(f"https://{entry}/")
+        except ValidationError as invalid:
+            raise ValueError(f"invalid host: {entry!r}") from invalid
+        if not url.host or str(url) != f"https://{url.host}/":
+            raise ValueError(f"must be a bare hostname: {entry!r}")
+        parsed.add(url.host)
+    return frozenset(parsed)
 
 
 class Settings(BaseSettings):
@@ -47,7 +73,9 @@ class Settings(BaseSettings):
     # password that used to sit beside it. Human-provisioned, every one defaulting to empty: an
     # empty value closes the sign-in (501 from /oauth/authorize naming what is missing, no JWT ever
     # accepted) and never stops the boot, so /healthz stays green and a missing secret does not roll
-    # the deploy back. The bundle at / is always public; it is the sign-in view.
+    # the deploy back. ALLOWED_REDIRECT_HOSTS is the exception: it is optional, empty leaves
+    # registration open to any https host rather than closing the sign-in, and a malformed value
+    # fails the boot. The bundle at / is always public; it is the sign-in view.
     #
     # SECRET_KEY signs every JWT Reli mints (HS256) — the only credential /mcp accepts is one of
     # them, so a value that is empty or shorter than MIN_SECRET_KEY_BYTES closes /mcp with a 401
@@ -63,6 +91,11 @@ class Settings(BaseSettings):
     # The issuer and the base of the OAuth metadata documents. When empty it is derived from
     # GOOGLE_AUTH_REDIRECT_URI's scheme and host.
     RELI_BASE_URL: str = ""
+    # Optional comma-separated hostnames permitted to receive an OAuth authorization code at
+    # /oauth/register and /oauth/authorize. Empty allows any https host (and loopback). Once set,
+    # exact host match applies and loopback hosts (localhost, 127.0.0.1) must be listed too if used.
+    # Human-provisioned; a malformed value fails the boot.
+    ALLOWED_REDIRECT_HOSTS: str = ""
     # The Web application OAuth client that identifies Reli to Google during a sign-in. #1488
     # deleted the Calendar and Gmail readers, so this is the only Google credential Reli holds.
     GOOGLE_CLIENT_ID: str = ""
@@ -102,12 +135,24 @@ class Settings(BaseSettings):
     SENTRY_ENVIRONMENT: str = "production"
     SENTRY_TRACES_SAMPLE_RATE: float = 0.2
 
+    @field_validator("ALLOWED_REDIRECT_HOSTS")
+    @classmethod
+    def _redirect_hosts_parse(cls, value: str) -> str:
+        # A typo must fail the boot rather than silently restrict to the wrong host or to nothing.
+        parse_hosts(value)
+        return value
+
     @field_validator("TRUSTED_PROXY_CIDRS")
     @classmethod
     def _cidrs_parse(cls, value: str) -> str:
         # A typo must fail the boot rather than silently trust nothing, or everything.
         parse_networks(value)
         return value
+
+    @property
+    def allowed_redirect_hosts(self) -> frozenset[str]:
+        """The ALLOWED_REDIRECT_HOSTS set, normalized and lower-cased. Empty means any https host."""
+        return parse_hosts(self.ALLOWED_REDIRECT_HOSTS)
 
     @property
     def trusted_proxy_networks(self) -> tuple[IPNetwork, ...]:

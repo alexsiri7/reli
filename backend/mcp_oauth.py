@@ -19,8 +19,11 @@ the family's original expiry rather than renewing it, so a family cannot outlive
 refreshing indefinitely. A registration lives an hour until its first token is minted, then until
 thirty days after that sign-in; the stores a caller without a credential can write to evict their
 row nearest expiry rather than refuse, so a flood of registrations or sign-in starts displaces other
-unfinished flows and nothing else. The JWT is the only credential ``/mcp`` accepts, and it lives an
-hour: it always names its family, and revoking the family ends it on its next request.
+unfinished flows and nothing else. When ``ALLOWED_REDIRECT_HOSTS`` is set, registration and
+authorization accept only redirect URIs whose delivered host is listed; empty leaves registration
+open to any safe host, and setting it does not end already-issued refresh families. The JWT is the
+only credential ``/mcp`` accepts, and it lives an hour: it always names its family, and revoking the
+family ends it on its next request.
 """
 
 from __future__ import annotations
@@ -86,6 +89,10 @@ MAX_PARAM_LENGTH = 2048
 
 _CODE_GONE = "Authorization code is invalid or expired: re-authorise the connector"
 _REFRESH_TOKEN_GONE = "Refresh token is invalid or expired: re-authorise the connector"
+_REDIRECT_HOST_NOT_ALLOWED = (
+    "redirect_uri host is not in ALLOWED_REDIRECT_HOSTS: "
+    "a human adds it to that setting on this deploy if the connector is trusted"
+)
 # The only client authentication methods /oauth/token implements: a secret arrives in the form
 # body or not at all. Registration refuses any other, so a client is never told to authenticate a
 # way that would fail.
@@ -237,6 +244,15 @@ def _redirect_uri_is_safe(uri: str) -> bool:
     return parsed.scheme == "https" or (parsed.scheme == "http" and parsed.host in ("localhost", "127.0.0.1"))
 
 
+def _redirect_host_is_allowed(uri: str) -> bool:
+    """Whether ``uri``'s delivered host is permitted by ``ALLOWED_REDIRECT_HOSTS``.
+
+    Empty means unrestricted. Called only on URIs that already passed :func:`_redirect_uri_is_safe`.
+    """
+    allowed = settings.allowed_redirect_hosts
+    return not allowed or _as_delivered(uri).host in allowed
+
+
 def _validate_registration_body(raw: bytes) -> _ClientMetadata:
     try:
         return _ClientMetadata.model_validate_json(raw)
@@ -276,6 +292,9 @@ def _validate_redirect_uris(redirect_uris: list[str]) -> None:
                     f"(or http://localhost / http://127.0.0.1 for development): {uri}"
                 ),
             )
+        if not _redirect_host_is_allowed(uri):
+            logger.warning("MCP OAuth: rejected unlisted redirect_uri during registration: %s", auth.log_repr.repr(uri))
+            raise HTTPException(status_code=400, detail=_REDIRECT_HOST_NOT_ALLOWED)
 
 
 @router.post("/oauth/register", include_in_schema=False)
@@ -292,9 +311,10 @@ async def oauth_register(request: Request) -> JSONResponse:
 
     Raises:
         HTTPException 400: The body is not a JSON object of the shapes ``_ClientMetadata`` names, a
-            ``redirect_uri`` is not ``https`` (``http`` only for localhost) with no user info or is
-            longer than ``MAX_PARAM_LENGTH`` bytes as UTF-8, ``token_endpoint_auth_method`` is one
-            the token endpoint does not implement, or ``scope`` names anything but ``mcp``.
+            ``redirect_uri`` is not ``https`` (``http`` only for localhost) with no user info, its
+            host is not in ``ALLOWED_REDIRECT_HOSTS`` when that setting is non-empty, it is longer
+            than ``MAX_PARAM_LENGTH`` bytes as UTF-8, ``token_endpoint_auth_method`` is one the
+            token endpoint does not implement, or ``scope`` names anything but ``mcp``.
         HTTPException 413: The body is over ``MAX_BODY_BYTES``, refused by ``_BoundedBodyRoute``.
     """
     raw = await request.body()
@@ -427,6 +447,13 @@ def oauth_authorize(
             raise HTTPException(
                 status_code=400, detail="redirect_uri is not one this server accepts: re-register the client"
             )
+        if not _redirect_host_is_allowed(redirect_uri):
+            logger.warning(
+                "MCP OAuth: refused unlisted redirect_uri for client %s: %s",
+                client_id,
+                auth.log_repr.repr(redirect_uri),
+            )
+            raise HTTPException(status_code=400, detail=_REDIRECT_HOST_NOT_ALLOWED)
 
         server_state = secrets.token_urlsafe(32)
         code_verifier = secrets.token_urlsafe(64)

@@ -161,7 +161,9 @@ which `backend/main.py` calls **last** because its fallback answers every unmatc
 
 - `/mcp` — `_BearerTokenMiddleware` in `backend/mcp_server.py` requires an `Authorization: Bearer`
   of an `aud="mcp"` JWT that the OAuth 2.1 authorization server in `backend/mcp_oauth.py` minted
-  after a Google sign-in (`SECRET_KEY`, `ALLOWED_EMAILS`). Its discovery, registration and token
+  after a Google sign-in (`SECRET_KEY`, `ALLOWED_EMAILS`). When `ALLOWED_REDIRECT_HOSTS` is set,
+  `/oauth/register` and `/oauth/authorize` accept only redirect URIs whose delivered host is listed
+  (empty leaves registration open to any `https` host). Its discovery, registration and token
   endpoints (`/.well-known/*`, `/oauth/*`) and Google's callback (`/api/auth/google/callback`) are
   public by design: a client reaches them before it holds any credential.
 - The OAuth flow-state stores in `backend/oauth_state.py` are bounded, and the cap's behaviour

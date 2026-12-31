@@ -26,6 +26,7 @@ def test_sign_in_settings_default_to_empty_and_do_not_raise():
     assert settings.ALLOWED_EMAILS == ""
     assert settings.GOOGLE_AUTH_REDIRECT_URI == ""
     assert settings.RELI_BASE_URL == ""
+    assert settings.ALLOWED_REDIRECT_HOSTS == ""
     assert settings.GOOGLE_CLIENT_ID == ""
     assert settings.GOOGLE_CLIENT_SECRET == ""
 
@@ -93,3 +94,30 @@ def test_a_malformed_trusted_proxy_cidr_fails_the_boot():
     assert [str(n) for n in Settings(DATABASE_URL="x", TRUSTED_PROXY_CIDRS=" 10.0.0.0/8 ,").trusted_proxy_networks] == [
         "10.0.0.0/8"
     ]
+
+
+def test_allowed_redirect_hosts_defaults_to_empty_and_normalizes_entries():
+    assert Settings(DATABASE_URL="x", ALLOWED_REDIRECT_HOSTS="").allowed_redirect_hosts == frozenset()
+    assert Settings(DATABASE_URL="x", ALLOWED_REDIRECT_HOSTS="   ").allowed_redirect_hosts == frozenset()
+    assert Settings(DATABASE_URL="x", ALLOWED_REDIRECT_HOSTS=" Claude.AI , localhost,").allowed_redirect_hosts == {
+        "claude.ai",
+        "localhost",
+    }
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://claude.ai",
+        "claude.ai/cb",
+        "claude.ai:8443",
+        "u@claude.ai",
+        "*.claude.ai",
+        ",",
+    ],
+    ids=["scheme", "path", "port", "userinfo", "wildcard", "comma-only"],
+)
+def test_a_malformed_allowed_redirect_hosts_fails_the_boot(value):
+    """A typo must fail the boot rather than silently mean unrestricted or the wrong host."""
+    with pytest.raises(ValidationError, match="ALLOWED_REDIRECT_HOSTS"):
+        Settings(DATABASE_URL="x", ALLOWED_REDIRECT_HOSTS=value)
