@@ -60,6 +60,16 @@ The MCP endpoint SHALL be protected by an OAuth 2.1 authorization server that a 
 - THEN it is refused, every token from that sign-in stops working, and the answer says to re-authorise
 - AND a presentation with a wrong verifier, redirect address, client or secret is refused and revokes nothing
 
+### Requirement: Redirect hosts can be restricted by allowlist
+
+The owner MAY restrict which redirect hosts can register and authorise via `ALLOWED_REDIRECT_HOSTS`. When set, a client whose redirect URI host is not listed SHALL be refused at registration and authorization with a 400 naming the setting and no redirect; when unset, registration stays open to any `https` host and loopback.
+
+#### Scenario: Unlisted redirect host
+- GIVEN `ALLOWED_REDIRECT_HOSTS` is configured on the deploy
+- WHEN a client attempts to register or authorise with a redirect URI whose host is not listed
+- THEN the request is refused with 400 naming `ALLOWED_REDIRECT_HOSTS`
+- AND no redirect is sent
+
 ### Requirement: The web view signs in with a session cookie
 
 Opening the web view SHALL present Google sign-in. A successful sign-in SHALL set a secure, http-only, host-bound session cookie valid for seven days and return to the view; the view SHALL offer a "who am I" probe and sign-out. A refusal SHALL never trigger a browser credential prompt.

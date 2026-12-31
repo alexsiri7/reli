@@ -154,7 +154,7 @@ The OAuth 2.1 authorization server in `backend/mcp_oauth.py` (#1450, requirement
 claude.ai connector authorise against `/mcp` by signing in to Google rather than carrying a shared
 secret: the connector discovers `/.well-known/oauth-authorization-server`, registers
 itself at `/oauth/register`, is sent through Google by `/oauth/authorize`, lands on
-`/api/auth/google/callback` (`backend/auth.py`), and exchanges the code at `/oauth/token` for an
+`/api/auth/google/callback` (`backend/web_sign_in.py`), and exchanges the code at `/oauth/token` for an
 `aud="mcp"` JWT that `/mcp` accepts. Identity is the Google account: the graph has no users table,
 the allowlisted email lives in the token, and of the seven tables in `backend/oauth_state.py` —
 five `mcp_*`, `web_oauth_sessions` and `revoked_tokens` — six hold only flow state and `mcp_users`
@@ -186,6 +186,15 @@ answers 501 naming each missing setting, and no JWT is issued or accepted — an
 boot. A `SECRET_KEY` shorter than 32 bytes counts as empty (#1534): a key that short signs
 brute-forceable tokens, so it closes the sign-in rather than opening it. **Empty `ALLOWED_EMAILS`
 admits nobody.**
+
+`ALLOWED_REDIRECT_HOSTS` is an optional companion setting: comma-separated bare hostnames permitted
+to receive an OAuth authorization code. Empty leaves registration open to any `https` host (and
+loopback) so existing connectors keep working unchanged. Once set, exact host matching applies at
+both `/oauth/register` and `/oauth/authorize` (loopback hosts such as `localhost` and `127.0.0.1`
+must be listed too if used), and a malformed value fails the boot. Setting it does not end refresh
+families already issued — revoke one with the `DELETE FROM mcp_refresh_tokens` command below. Like
+the other deploy settings, setting it on a deploy is a human step that agents cannot perform or
+verify; do not claim it is done.
 
 **Revoking a connector.** Removing an address from `ALLOWED_EMAILS` is checked again whenever a
 credential is presented, not just at the Google callback (#1693): `web_session` refuses a session
@@ -230,7 +239,10 @@ done:
 1. Set the settings on the deploy: `SECRET_KEY` to at least 32 random bytes
    (`python -c "import secrets; print(secrets.token_urlsafe(48))"`), a different one on
    each environment (#1697), `ALLOWED_EMAILS` to the owner's Google address,
-   `GOOGLE_AUTH_REDIRECT_URI` to `https://<host>/api/auth/google/callback`.
+   `GOOGLE_AUTH_REDIRECT_URI` to `https://<host>/api/auth/google/callback`, and optionally
+   `ALLOWED_REDIRECT_HOSTS` to restrict which redirect hosts may receive an authorization code
+   (e.g. `claude.ai,claude.com`, plus `localhost,127.0.0.1` if a local client such as Claude Code
+   connects).
    #1448 found `SECRET_KEY`, `ALLOWED_EMAILS` and `GOOGLE_AUTH_REDIRECT_URI` still set on Railway
    from before the rebuild; a human checks the values, in particular that the redirect URI's path
    is exactly this one.
@@ -448,12 +460,14 @@ Creating documentation that claims success on an action you cannot perform is a 
 - Google sign-in: `backend/google_login.py` — the only code that reaches Google at all, and the
   only one that reads the credential: the authorization URL, the code exchange and the id-token
   claims; persists nothing
-- JWTs, the callback and the web session: `backend/auth.py` — `create_jwt` / `decode_jwt`, the
-  allowlist, `GET /api/auth/google/callback` (the one address Google redirects to, for both
-  flows), the web view's `GET /api/auth/google`, `GET /api/auth/me` and `POST /api/auth/logout`,
-  `web_session`, the one reading of the `__Host-reli_session` cookie, and `admit`, the one
-  statement of when a JWT admits a request — the cookie, the `/mcp` bearer check and the rate
-  limiter's keying all call it, so a new admission condition goes there and nowhere else
+- Credential policy and web session: `backend/auth.py` — `create_jwt` / `decode_jwt`, the
+  allowlist, revocation, `web_session` (the one reading of the `__Host-reli_session` cookie),
+  shared redirect, `__Host-` cookie and identity helpers, and `admit`, the one statement of when
+  a JWT admits a request — the cookie, the `/mcp` bearer check and the rate limiter's keying all
+  call it, so a new admission condition goes there and nowhere else
+- Web sign-in and Google callback: `backend/web_sign_in.py` — `GET /api/auth/google`,
+  `GET /api/auth/me`, `POST /api/auth/logout`, and `GET /api/auth/google/callback` (the one
+  address Google redirects to, for both flows)
 - Authorization server: `backend/mcp_oauth.py` — `/.well-known/*`, `/oauth/register`,
   `/oauth/authorize`, `/oauth/token`
 - OAuth flow state: `backend/oauth_state.py` — the four bounded `mcp_*` stores,

@@ -39,7 +39,7 @@ admitting any ambient credential at `/mcp` means turning the protection on first
 credential: an `aud="mcp"` JWT signed with `SECRET_KEY`, read from settings per request, and minted
 by the OAuth 2.1 authorization server in `backend/mcp_oauth.py` after a Google sign-in —
 `/.well-known/*`, `/oauth/register`, `/oauth/authorize`, `/oauth/token`, with the callback in
-`backend/auth.py`. A 401 carries an RFC 9728 `resource_metadata` pointer when a base URL is
+`backend/web_sign_in.py`. A 401 carries an RFC 9728 `resource_metadata` pointer when a base URL is
 configured, which is how a claude.ai connector finds the authorization server, and its body names
 the remedy. Every MCP JWT names its family, and one whose family is gone
 — revoked on reuse, on an allowlist failure or by hand, or past its deadline — is refused as

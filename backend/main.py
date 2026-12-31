@@ -2,7 +2,7 @@
 
 Reli is a data service, not an application: the graph is reached over MCP and the judgement happens
 in Claude. This app serves the health check the deploy pipeline polls, the OAuth 2.1 authorization
-server of :mod:`backend.mcp_oauth` and the Google callback of :mod:`backend.auth` that an MCP client
+server of :mod:`backend.mcp_oauth` and the Google callback of :mod:`backend.web_sign_in` that an MCP client
 authorises through, mounts the MCP tools of :mod:`backend.mcp_server` at ``/mcp``, and serves the
 read-only web view of :mod:`backend.api` — its ``/api`` routes and, when the image was built with
 one, the frontend bundle behind them.
@@ -19,7 +19,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import api, auth, frontend_serving, mcp_oauth, rate_limit, web_view_auth
+from . import api, frontend_serving, mcp_oauth, rate_limit, web_sign_in, web_view_auth
 from .config import settings
 from .mcp_server import reli_mcp
 from .mcp_transport import create_mcp_asgi_app
@@ -156,10 +156,10 @@ _SECURITY_HEADERS = {
 #: The pages a connector's sign-in window passes through, consent page to the redirect back to the
 #: client. The connector may have opened that window itself and be waiting on it, and a
 #: ``Cross-Origin-Opener-Policy`` on any one of them would cut the connector's handle for good.
-_SIGN_IN_WINDOW_ENDPOINTS = (mcp_oauth.oauth_authorize, mcp_oauth.oauth_authorize_confirm, auth.google_callback)
+_SIGN_IN_WINDOW_ENDPOINTS = (mcp_oauth.oauth_authorize, mcp_oauth.oauth_authorize_confirm, web_sign_in.google_callback)
 _SIGN_IN_WINDOW_PATHS = frozenset(
     route.path
-    for route in (*mcp_oauth.router.routes, *auth.router.routes)
+    for route in (*mcp_oauth.router.routes, *web_sign_in.router.routes)
     if isinstance(route, APIRoute) and route.endpoint in _SIGN_IN_WINDOW_ENDPOINTS
 )
 _SIGN_IN_WINDOW_HEADERS = {
@@ -207,7 +207,7 @@ class _SecurityHeaders:
 
 # Before api.router, which ends in the /api/{unmatched:path} catch-all that would otherwise take the
 # Google callback.
-app.include_router(auth.router)
+app.include_router(web_sign_in.router)
 app.include_router(mcp_oauth.router)
 app.include_router(api.router)
 app.mount("/mcp", create_mcp_asgi_app())

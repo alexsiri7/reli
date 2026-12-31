@@ -51,6 +51,7 @@ extra_deny_paths:
   - "backend/db_engine.py"      # database engine / connection config
   - "backend/sentry.py"         # Sentry DSN and init
   - "backend/google_login.py"   # Google OAuth client (client secret, redirect)
+  - "backend/web_sign_in.py"    # web sign-in routes, Google callback and session-cookie issuance
   - "backend/mcp_server.py"     # MCP server: tool exposure and request auth wiring
   - "backend/alembic/env.py"    # migration runner: DB URL and connect args
   - "backend/alembic/safety.py" # destructive-DDL guard for migrations

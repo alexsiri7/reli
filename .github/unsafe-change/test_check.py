@@ -127,7 +127,7 @@ class Fails(unittest.TestCase):
                      "worker/wrangler.toml", "Procfile", "ops/sql/create-role.sql", "scripts/deploy-prod.sh",
                      ".env", "backend/.env.production", "build.rs", "CLAUDE.md", ".archon/workflows/x.yaml",
                      "app/build.gradle.kts", "backend/config.py", "backend/google_login.py",
-                     "alembic.ini", "GEMINI.md", ".gc/scripts/health.py"]:
+                     "backend/web_sign_in.py", "alembic.ini", "GEMINI.md", ".gc/scripts/health.py"]:
             self.assertFlags([f(path, "modified", added("x"))], needle=path)
 
     def test_removing_or_renaming_away_from_a_denied_path_fails(self):

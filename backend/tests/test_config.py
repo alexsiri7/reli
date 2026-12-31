@@ -26,6 +26,7 @@ def test_sign_in_settings_default_to_empty_and_do_not_raise():
     assert settings.ALLOWED_EMAILS == ""
     assert settings.GOOGLE_AUTH_REDIRECT_URI == ""
     assert settings.RELI_BASE_URL == ""
+    assert settings.ALLOWED_REDIRECT_HOSTS == ""
     assert settings.GOOGLE_CLIENT_ID == ""
     assert settings.GOOGLE_CLIENT_SECRET == ""
 
@@ -93,3 +94,81 @@ def test_a_malformed_trusted_proxy_cidr_fails_the_boot():
     assert [str(n) for n in Settings(DATABASE_URL="x", TRUSTED_PROXY_CIDRS=" 10.0.0.0/8 ,").trusted_proxy_networks] == [
         "10.0.0.0/8"
     ]
+
+
+def test_allowed_redirect_hosts_defaults_to_empty_and_normalizes_entries():
+    assert Settings(DATABASE_URL="x", ALLOWED_REDIRECT_HOSTS="").allowed_redirect_hosts == frozenset()
+    assert Settings(DATABASE_URL="x", ALLOWED_REDIRECT_HOSTS="   ").allowed_redirect_hosts == frozenset()
+    assert Settings(
+        DATABASE_URL="x",
+        ALLOWED_REDIRECT_HOSTS=" Claude.AI , localhost, 127.0.0.1, [::1], bücher.example,",
+    ).allowed_redirect_hosts == {
+        "claude.ai",
+        "localhost",
+        "127.0.0.1",
+        "[::1]",
+        "xn--bcher-kva.example",
+    }
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://claude.ai",
+        "claude.ai/cb",
+        "claude.ai:8443",
+        "claude.ai:443",
+        "u@claude.ai",
+        "*.claude.ai",
+        ",",
+        "claude.ai;claude.com",
+        '"claude.ai,claude.com"',
+        "'claude.ai'",
+        ".claude.ai",
+        "claude..ai",
+        "claude.ai.",
+        "127.0.0.1.",
+        "ALLOWED_REDIRECT_HOSTS=claude.ai",
+        "claude.ai\nclaude.com",
+        "claude.ai\tclaude.com",
+        "claude.ai claude.com",
+        "(claude.ai)",
+        "claude.ai=",
+        "claude.ai&x",
+        "-claude.ai",
+        "::1",
+        "[::1]:443",
+        "[not-an-ip]",
+    ],
+    ids=[
+        "scheme",
+        "path",
+        "port",
+        "default-port",
+        "userinfo",
+        "wildcard",
+        "comma-only",
+        "semicolon",
+        "double-quotes",
+        "single-quotes",
+        "leading-dot",
+        "empty-label",
+        "trailing-dot",
+        "ipv4-trailing-dot",
+        "key-equals-value",
+        "embedded-newline",
+        "embedded-tab",
+        "embedded-space",
+        "parentheses",
+        "trailing-equals",
+        "ampersand",
+        "leading-hyphen",
+        "unbracketed-ipv6",
+        "ipv6-port",
+        "invalid-bracketed-ipv6",
+    ],
+)
+def test_a_malformed_allowed_redirect_hosts_fails_the_boot(value):
+    """A typo must fail the boot rather than silently mean unrestricted or the wrong host."""
+    with pytest.raises(ValidationError, match="ALLOWED_REDIRECT_HOSTS"):
+        Settings(DATABASE_URL="x", ALLOWED_REDIRECT_HOSTS=value)

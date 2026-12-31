@@ -161,7 +161,9 @@ which `backend/main.py` calls **last** because its fallback answers every unmatc
 
 - `/mcp` — `_BearerTokenMiddleware` in `backend/mcp_server.py` requires an `Authorization: Bearer`
   of an `aud="mcp"` JWT that the OAuth 2.1 authorization server in `backend/mcp_oauth.py` minted
-  after a Google sign-in (`SECRET_KEY`, `ALLOWED_EMAILS`). Its discovery, registration and token
+  after a Google sign-in (`SECRET_KEY`, `ALLOWED_EMAILS`). When `ALLOWED_REDIRECT_HOSTS` is set,
+  `/oauth/register` and `/oauth/authorize` accept only redirect URIs whose delivered host is listed
+  (empty leaves registration open to any `https` host). Its discovery, registration and token
   endpoints (`/.well-known/*`, `/oauth/*`) and Google's callback (`/api/auth/google/callback`) are
   public by design: a client reaches them before it holds any credential.
 - The OAuth flow-state stores in `backend/oauth_state.py` are bounded, and the cap's behaviour
@@ -177,7 +179,8 @@ which `backend/main.py` calls **last** because its fallback answers every unmatc
   sign-in. Above them, `backend/rate_limit.py`
   limits each caller per tier; [CLAUDE.md](../CLAUDE.md) (*Rate limiting*) describes the tiers and keys.
 - `/api` — `_WebViewAuthMiddleware` in `backend/api.py` requires the `__Host-reli_session` cookie:
-  an `aud="web"` JWT the Google sign-in in `backend/auth.py` sets after the allowlist check, and
+  an `aud="web"` JWT the Google sign-in in `backend/web_sign_in.py` sets after the allowlist check
+  (validated by `backend/auth.py`), and
   the only credential, since #1471 retired the HTTP Basic password that used to sit beside it. One path
   is public: `/api/auth/` — the sign-in, its callback, `me` and `logout` — because it is how a
   browser gets a session. #1484 removed the unauthenticated `GET /api/heartbeats` that used to stand
