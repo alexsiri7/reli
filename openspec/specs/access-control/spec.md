@@ -37,18 +37,12 @@ Only Google accounts on the configured allowlist SHALL be admitted; an empty all
 
 ### Requirement: A claude.ai connector authorises through Google
 
-The MCP endpoint SHALL be protected by an OAuth 2.1 authorization server that a connector can discover, register with dynamically, and complete through a Reli-hosted consent page naming the client followed by Google sign-in, receiving short-lived access tokens and rotating refresh tokens. The owner MAY restrict the redirect hosts permitted to register and authorise via `ALLOWED_REDIRECT_HOSTS`; when restricted, a client whose redirect URI host is not listed SHALL be refused at registration and authorization with a 400 naming the setting and no redirect, while leaving the setting unset leaves registration open. Stored authorization codes and refresh tokens SHALL be held only as digests. A bare and a trailing-slash endpoint address SHALL both work without a redirect.
+The MCP endpoint SHALL be protected by an OAuth 2.1 authorization server that a connector can discover, register with dynamically, and complete through a Reli-hosted consent page naming the client followed by Google sign-in, receiving short-lived access tokens and rotating refresh tokens. Stored authorization codes and refresh tokens SHALL be held only as digests. A bare and a trailing-slash endpoint address SHALL both work without a redirect.
 
 #### Scenario: Adding the connector
 - GIVEN the owner adds Reli's MCP URL in claude.ai with no token
 - WHEN the connector discovers, registers and the owner signs in with the allowlisted account
 - THEN the connector can call Reli's tools
-
-#### Scenario: Unlisted redirect host
-- GIVEN `ALLOWED_REDIRECT_HOSTS` is configured on the deploy
-- WHEN a client attempts to register or authorise with a redirect URI whose host is not listed
-- THEN the request is refused with 400 naming `ALLOWED_REDIRECT_HOSTS`
-- AND no redirect is sent
 
 #### Scenario: Refresh family revoked while an access token is live
 - GIVEN an unexpired MCP access token whose refresh family is revoked — by refresh-token reuse or by deleting the family's rows
@@ -59,6 +53,16 @@ The MCP endpoint SHALL be protected by an OAuth 2.1 authorization server that a 
 - GIVEN an unexpired access token of a connector that did not register the refresh grant
 - WHEN its family's rows are deleted and the token is next presented
 - THEN the request is refused with 401 and says to re-authorise
+
+### Requirement: Redirect hosts can be restricted by allowlist
+
+The owner MAY restrict which redirect hosts can register and authorise via `ALLOWED_REDIRECT_HOSTS`. When set, a client whose redirect URI host is not listed SHALL be refused at registration and authorization with a 400 naming the setting and no redirect; when unset, registration stays open to any `https` host and loopback.
+
+#### Scenario: Unlisted redirect host
+- GIVEN `ALLOWED_REDIRECT_HOSTS` is configured on the deploy
+- WHEN a client attempts to register or authorise with a redirect URI whose host is not listed
+- THEN the request is refused with 400 naming `ALLOWED_REDIRECT_HOSTS`
+- AND no redirect is sent
 
 ### Requirement: The web view signs in with a session cookie
 

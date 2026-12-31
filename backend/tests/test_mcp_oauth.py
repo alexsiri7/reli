@@ -360,10 +360,12 @@ def test_register_accepts_a_listed_redirect_host(client, monkeypatch):
     "redirect_uris",
     [
         ["https://claude.ai.attacker.example/cb"],
+        ["https://sub.claude.ai/cb"],
+        ["https://evilclaude.ai/cb"],
         ["http://localhost:3000/cb"],
         ["https://claude.ai/api/mcp/auth_callback", "https://other.example.test/cb"],
     ],
-    ids=["suffix-spoof", "loopback-unlisted", "mixed"],
+    ids=["prefix-spoof", "subdomain", "suffix-lookalike", "loopback-unlisted", "mixed"],
 )
 def test_register_refuses_an_unlisted_redirect_host_and_stores_nothing(client, session, monkeypatch, redirect_uris):
     monkeypatch.setattr(settings, "ALLOWED_REDIRECT_HOSTS", "claude.ai")

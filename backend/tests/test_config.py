@@ -99,9 +99,15 @@ def test_a_malformed_trusted_proxy_cidr_fails_the_boot():
 def test_allowed_redirect_hosts_defaults_to_empty_and_normalizes_entries():
     assert Settings(DATABASE_URL="x", ALLOWED_REDIRECT_HOSTS="").allowed_redirect_hosts == frozenset()
     assert Settings(DATABASE_URL="x", ALLOWED_REDIRECT_HOSTS="   ").allowed_redirect_hosts == frozenset()
-    assert Settings(DATABASE_URL="x", ALLOWED_REDIRECT_HOSTS=" Claude.AI , localhost,").allowed_redirect_hosts == {
+    assert Settings(
+        DATABASE_URL="x",
+        ALLOWED_REDIRECT_HOSTS=" Claude.AI , localhost, 127.0.0.1, [::1], bücher.example,",
+    ).allowed_redirect_hosts == {
         "claude.ai",
         "localhost",
+        "127.0.0.1",
+        "[::1]",
+        "xn--bcher-kva.example",
     }
 
 
@@ -111,11 +117,58 @@ def test_allowed_redirect_hosts_defaults_to_empty_and_normalizes_entries():
         "https://claude.ai",
         "claude.ai/cb",
         "claude.ai:8443",
+        "claude.ai:443",
         "u@claude.ai",
         "*.claude.ai",
         ",",
+        "claude.ai;claude.com",
+        '"claude.ai,claude.com"',
+        "'claude.ai'",
+        ".claude.ai",
+        "claude..ai",
+        "claude.ai.",
+        "127.0.0.1.",
+        ".",
+        "ALLOWED_REDIRECT_HOSTS=claude.ai",
+        "claude.ai\nclaude.com",
+        "claude.ai\tclaude.com",
+        "claude.ai claude.com",
+        "(claude.ai)",
+        "claude.ai=",
+        "claude.ai&x",
+        "-claude.ai",
+        "::1",
+        "[::1]:443",
+        "[not-an-ip]",
     ],
-    ids=["scheme", "path", "port", "userinfo", "wildcard", "comma-only"],
+    ids=[
+        "scheme",
+        "path",
+        "port",
+        "default-port",
+        "userinfo",
+        "wildcard",
+        "comma-only",
+        "semicolon",
+        "double-quotes",
+        "single-quotes",
+        "leading-dot",
+        "empty-label",
+        "trailing-dot",
+        "ipv4-trailing-dot",
+        "dot-only",
+        "key-equals-value",
+        "embedded-newline",
+        "embedded-tab",
+        "embedded-space",
+        "parentheses",
+        "trailing-equals",
+        "ampersand",
+        "leading-hyphen",
+        "unbracketed-ipv6",
+        "ipv6-port",
+        "invalid-bracketed-ipv6",
+    ],
 )
 def test_a_malformed_allowed_redirect_hosts_fails_the_boot(value):
     """A typo must fail the boot rather than silently mean unrestricted or the wrong host."""

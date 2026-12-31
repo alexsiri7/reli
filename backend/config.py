@@ -10,6 +10,7 @@ Usage:
 """
 
 import ipaddress
+import re
 from functools import lru_cache
 from typing import Annotated
 
@@ -22,6 +23,9 @@ MIN_SECRET_KEY_BYTES = 32
 
 IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 
+_HOSTNAME_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_MAX_HOSTNAME_LENGTH = 253
+
 
 @lru_cache(maxsize=8)
 def parse_networks(cidrs: str) -> tuple[IPNetwork, ...]:
@@ -29,30 +33,47 @@ def parse_networks(cidrs: str) -> tuple[IPNetwork, ...]:
     return tuple(ipaddress.ip_network(entry.strip(), strict=False) for entry in cidrs.split(",") if entry.strip())
 
 
+def _parse_host_entry(entry: str) -> str:
+    if any(ch.isspace() or not ch.isprintable() for ch in entry):
+        raise ValueError(f"invalid host: {entry!r}")
+    if entry.startswith(".") or entry.endswith("."):
+        raise ValueError(f"invalid host: {entry!r}")
+    is_ipv6 = entry.startswith("[") and entry.endswith("]")
+    if is_ipv6:
+        try:
+            ipaddress.IPv6Address(entry[1:-1])
+        except ValueError as invalid:
+            raise ValueError(f"invalid host: {entry!r}") from invalid
+    elif ":" in entry:
+        raise ValueError(f"must be a bare hostname: {entry!r}")
+    try:
+        url = AnyUrl(f"https://{entry}/")
+    except ValidationError as invalid:
+        raise ValueError(f"invalid host: {entry!r}") from invalid
+    host = url.host
+    if not host or str(url) != f"https://{host}/":
+        raise ValueError(f"must be a bare hostname: {entry!r}")
+    if not is_ipv6 and (
+        len(host) > _MAX_HOSTNAME_LENGTH or not all(_HOSTNAME_LABEL_RE.match(label) for label in host.split("."))
+    ):
+        raise ValueError(f"invalid host: {entry!r}")
+    return host
+
+
 @lru_cache(maxsize=8)
 def parse_hosts(hosts: str) -> frozenset[str]:
     """The comma-separated *hosts*, normalized and lower-cased, with blanks dropped.
 
-    Each entry must be a bare hostname — no scheme, path, non-default port, userinfo or wildcard.
-    A malformed entry, or a non-blank string that names no host, raises ``ValueError``.
+    Each entry must be a bare hostname (or bracketed IPv6 literal) — no scheme, path, port,
+    userinfo, wildcard, whitespace, control characters, or trailing dot. A malformed entry, or a
+    non-blank string that names no host, raises ``ValueError``.
     """
     entries = [entry.strip() for entry in hosts.split(",") if entry.strip()]
     if not entries:
         if hosts.strip():
             raise ValueError("must name at least one host when non-blank")
         return frozenset()
-    parsed: set[str] = set()
-    for entry in entries:
-        if "*" in entry:
-            raise ValueError(f"wildcard host is not allowed: {entry!r}")
-        try:
-            url = AnyUrl(f"https://{entry}/")
-        except ValidationError as invalid:
-            raise ValueError(f"invalid host: {entry!r}") from invalid
-        if not url.host or str(url) != f"https://{url.host}/":
-            raise ValueError(f"must be a bare hostname: {entry!r}")
-        parsed.add(url.host)
-    return frozenset(parsed)
+    return frozenset(_parse_host_entry(entry) for entry in entries)
 
 
 class Settings(BaseSettings):
