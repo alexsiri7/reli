@@ -32,7 +32,7 @@ PINNED_ACTION = re.compile(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}")
 NPX_PACKAGE = re.compile(r"\bnpx\s+(?:-\S+\s+)*(\S+)")
 EXACT_VERSION = re.compile(r".@\d+\.\d+\.\d+$")
 DIGEST_PINNED = re.compile(r"\S+@sha256:[0-9a-f]{64}")
-COMPOSE_FILE = re.compile(r"(?:docker-)?compose(?:-[\w]+)?(?:\.[\w-]+)?\.ya?ml", re.IGNORECASE)
+RELI_IMAGE = "ghcr.io/alexsiri7/reli"
 FRONTEND_AUDITS = ("npm audit --omit=dev", "python3 ../scripts/npm_audit.py")
 
 # What `gates.sh` needs on PATH before it reaches a stage. Every venv tool goes through
@@ -203,6 +203,14 @@ def test_the_pin_scan_sees_an_action_used_by_its_tag(tmp_path):
     ]
 
 
+def _compose_files(directory: Path = REPO_ROOT) -> list[Path]:
+    return sorted(directory.glob("docker-compose*.yml"))
+
+
+def _is_reli_image(image: str) -> bool:
+    return re.split("[:@]", image)[0] == RELI_IMAGE
+
+
 def _unpinned_images(
     dockerfile: Path = REPO_ROOT / "Dockerfile",
     directory: Path = WORKFLOWS,
@@ -230,15 +238,12 @@ def _unpinned_images(
             images = [container.get("image") if isinstance(container, dict) else container]
             images += [service.get("image") for service in job.get("services", {}).values()]
             offenders += [f"{workflow.name}:{i}" for i in images if i and not DIGEST_PINNED.fullmatch(i)]
-    compose_files = (p for p in compose_directory.iterdir() if p.is_file() and COMPOSE_FILE.fullmatch(p.name))
-    for compose_file in sorted(compose_files):
-        for service in (yaml.safe_load(compose_file.read_text()) or {}).get("services", {}).values():
-            service_image = service.get("image") if isinstance(service, dict) else None
+    for compose_file in _compose_files(compose_directory):
+        for service in yaml.safe_load(compose_file.read_text())["services"].values():
+            service_image = service.get("image", "")
             # Reli's own image is selected via ${RELI_IMAGE_TAG:-latest}; only third-party images
             # are pinned in compose files here (#1984).
-            if not service_image or re.split("[:@]", service_image)[0] == "ghcr.io/alexsiri7/reli":
-                continue
-            if not DIGEST_PINNED.fullmatch(service_image):
+            if service_image and not _is_reli_image(service_image) and not DIGEST_PINNED.fullmatch(service_image):
                 offenders.append(f"{compose_file.name}:{service_image}")
     return offenders
 
@@ -275,14 +280,14 @@ def test_the_image_pin_scan_sees_an_image_used_by_its_tag(tmp_path):
         "  unpinned:\n    image: postgres:16-alpine\n"
         "  lookalike:\n    image: ghcr.io/alexsiri7/reli-docs:latest\n"
     )
-    (tmp_path / "compose.yaml").write_text("services:\n  cache:\n    image: redis:7-alpine\n")
+    (tmp_path / "docker-compose.staging.yml").write_text("services:\n  cache:\n    image: redis:7-alpine\n")
     assert _unpinned_images(tmp_path / "Dockerfile", workflows, tmp_path) == [
         "Dockerfile:node:22-slim",
         "Dockerfile:ghcr.io/x/y:1",
         "Dockerfile:debian:12",
         "w.yml:mcr.microsoft.com/playwright:v1",
         "w.yml:postgres:16-alpine",
-        "compose.yaml:redis:7-alpine",
+        "docker-compose.staging.yml:redis:7-alpine",
         "docker-compose.yml:postgres:16-alpine",
         "docker-compose.yml:ghcr.io/alexsiri7/reli-docs:latest",
     ]
@@ -482,10 +487,9 @@ def _unhardened_image_services(directory: Path = REPO_ROOT) -> list[str]:
     """Compose services that run Reli's image — pulled by name or built from this repository — and
     keep a Linux capability, may gain privileges, or can write their root filesystem."""
     offenders: list[str] = []
-    for compose_file in sorted(directory.glob("docker-compose*.yml")):
+    for compose_file in _compose_files(directory):
         for name, service in yaml.safe_load(compose_file.read_text())["services"].items():
-            repository = re.split("[:@]", service.get("image", ""))[0]
-            runs_the_image = "build" in service or repository == "ghcr.io/alexsiri7/reli"
+            runs_the_image = "build" in service or _is_reli_image(service.get("image", ""))
             hardened = (
                 service.get("cap_drop") == ["ALL"]
                 and "cap_add" not in service
