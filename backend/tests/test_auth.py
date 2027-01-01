@@ -16,7 +16,7 @@ import httpx
 import jwt
 import pytest
 import yaml
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 from sqlmodel import select
@@ -208,6 +208,26 @@ def test_base_url_prefers_the_setting_and_falls_back_to_the_redirect_uris_host(s
     monkeypatch.setattr(settings, "RELI_BASE_URL", "")
     monkeypatch.setattr(settings, "GOOGLE_AUTH_REDIRECT_URI", "")
     assert auth.base_url() == ""
+
+
+def _request_with_origin(origin: str | None) -> Request:
+    headers = [] if origin is None else [(b"origin", origin.encode())]
+    return Request({"type": "http", "headers": headers})
+
+
+@pytest.mark.parametrize("origin", [None, "", "null", "https://reli.example.test"])
+def test_is_same_origin_refuses_every_request_when_no_base_url_is_set(monkeypatch, origin):
+    """A deploy with no base URL fails closed rather than matching an empty ``Origin`` header (#1992)."""
+    monkeypatch.setattr(settings, "RELI_BASE_URL", "")
+    monkeypatch.setattr(settings, "GOOGLE_AUTH_REDIRECT_URI", "")
+
+    assert auth.is_same_origin(_request_with_origin(origin)) is False
+
+
+def test_is_same_origin_admits_only_the_configured_base_url(sign_in_settings):
+    assert auth.is_same_origin(_request_with_origin("https://reli.example.test")) is True
+    for origin in (None, "", "null", "https://sibling.example.test"):
+        assert auth.is_same_origin(_request_with_origin(origin)) is False
 
 
 def test_missing_sign_in_settings_names_each_empty_one(sign_in_settings, monkeypatch):

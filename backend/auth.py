@@ -120,7 +120,8 @@ def is_same_origin(request: Request) -> bool:
     it, so it tells Reli's own page apart from any other — a sibling subdomain included, which the
     session cookie's ``SameSite=Lax`` treats as the same site and lets through (#1698).
     """
-    return request.headers.get("origin") == base_url()
+    expected = base_url()
+    return bool(expected) and request.headers.get("origin") == expected
 
 
 def require_same_origin(request: Request) -> None:
