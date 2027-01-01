@@ -50,15 +50,23 @@ class DestructiveDDLFound(RuntimeError):
 
 def _extract_sql_text(node: ast.expr) -> str | None:
     """Return SQL text from a string literal, f-string, or text()/sa.text() call."""
-    if (
-        isinstance(node, ast.Call)
-        and node.args
-        and (
-            (isinstance(node.func, ast.Name) and node.func.id == "text")
-            or (isinstance(node.func, ast.Attribute) and node.func.attr == "text")
-        )
-    ):
-        node = node.args[0]
+    cur: ast.expr = node
+    while isinstance(cur, ast.Call):
+        if (isinstance(cur.func, ast.Name) and cur.func.id == "text") or (
+            isinstance(cur.func, ast.Attribute) and cur.func.attr == "text"
+        ):
+            if cur.args:
+                node = cur.args[0]
+            else:
+                text_kw = next((kw.value for kw in cur.keywords if kw.arg == "text"), None)
+                if text_kw is None:
+                    return None
+                node = text_kw
+            break
+        if isinstance(cur.func, ast.Attribute):
+            cur = cur.func.value
+        else:
+            break
 
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
