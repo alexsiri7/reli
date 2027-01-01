@@ -471,6 +471,10 @@ Creating documentation that claims success on an action you cannot perform is a 
   address Google redirects to, for both flows)
 - Authorization server: `backend/mcp_oauth.py` — `/.well-known/*`, `/oauth/register`,
   `/oauth/authorize`, `/oauth/token`
+- OAuth client rules: `backend/oauth_client_rules.py` — the pure client-registration,
+  authorize-request, redirect-URI and PKCE rules `mcp_oauth.py` applies; no HTTP, logging,
+  settings, `oauth_state` or database import, so `backend/tests/test_oauth_client_rules.py`
+  tests them without a client or `session`
 - OAuth flow state: `backend/oauth_state.py` — the four bounded `mcp_*` stores,
   `web_oauth_sessions`, `revoked_tokens` and `mcp_users`; not graph state, not journalled
 - HTTP: `backend/main.py` serves `/healthz`, includes the auth, OAuth and `/api` routers in that

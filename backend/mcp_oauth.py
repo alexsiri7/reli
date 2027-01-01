@@ -37,16 +37,28 @@ import uuid
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any, Literal, NamedTuple, get_args
+from typing import Annotated, Any, NamedTuple
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.routing import APIRoute
-from pydantic import AfterValidator, AnyUrl, BaseModel, Field, ValidationError
 from sqlmodel import Session
 
 from . import auth, google_login
 from .config import settings
+from .oauth_client_rules import (
+    GRANT_TYPES,
+    MAX_PARAM_LENGTH,
+    MCP_SCOPE,
+    RESPONSE_TYPES,
+    TOKEN_ENDPOINT_AUTH_METHODS,
+    OAuthRuleError,
+    delivered_host,
+    validate_authorize_redirect,
+    validate_authorize_request,
+    validate_registration,
+    verify_pkce,
+)
 from .oauth_state import (
     StoreFullError,
     cleanup_and_get,
@@ -83,31 +95,9 @@ UNUSED_CLIENT_TTL_SECONDS = 60 * 60
 # A real registration is a few hundred bytes, and a consent or token form fewer. This bounds what
 # any request body here can hold in memory, and with it every stored field of a registration.
 MAX_BODY_BYTES = 8 * 1024
-# The longest redirect URI a registration keeps, in UTF-8 bytes, and the bound authorize puts on
-# every value it stores. Percent-encoding turns a byte into at most three, so a token form carrying
-# the longest URI still fits in MAX_BODY_BYTES — a bound in characters would not, since one
-# character can be four bytes.
-MAX_PARAM_LENGTH = 2048
 
 _CODE_GONE = "Authorization code is invalid or expired: re-authorise the connector"
 _REFRESH_TOKEN_GONE = "Refresh token is invalid or expired: re-authorise the connector"
-_REDIRECT_HOST_NOT_ALLOWED = (
-    "redirect_uri host is not in ALLOWED_REDIRECT_HOSTS: "
-    "a human adds it to that setting on this deploy if the connector is trusted"
-)
-# The only client authentication methods /oauth/token implements: a secret arrives in the form
-# body or not at all. Registration refuses any other, so a client is never told to authenticate a
-# way that would fail.
-TOKEN_ENDPOINT_AUTH_METHODS = ("none", "client_secret_post")
-# The only grant and response types /oauth/authorize and /oauth/token implement. Registration
-# refuses any other, so a client is never promised a flow this server does not support.
-_GrantType = Literal["authorization_code", "refresh_token"]
-_ResponseType = Literal["code"]
-GRANT_TYPES: tuple[str, ...] = get_args(_GrantType)
-RESPONSE_TYPES: tuple[str, ...] = get_args(_ResponseType)
-# The one scope there is: every token grants the whole graph, so any other name would promise a
-# narrower grant than the token carries.
-MCP_SCOPE = "mcp"
 _NO_STORE = {"Cache-Control": "no-store"}
 
 
@@ -153,13 +143,19 @@ class _BoundedBodyRoute(APIRoute):
 router = APIRouter(tags=["oauth"], route_class=_BoundedBodyRoute)
 
 
-def _within_param_bytes(value: str) -> str:
-    if len(value.encode()) > MAX_PARAM_LENGTH:
-        raise ValueError(f"must be at most {MAX_PARAM_LENGTH} bytes as UTF-8")
-    return value
+def _delivered_location(uri: str) -> str:
+    """The exact ``Location`` header :func:`auth.client_redirect` would send for *uri*."""
+    return auth.client_redirect(uri, "").headers["location"]
 
 
-_RedirectUri = Annotated[str, AfterValidator(_within_param_bytes)]
+def _as_bad_request(refused: OAuthRuleError) -> HTTPException:
+    """Translate a rule refusal into a 400 response, logging a bounded warning when the rule asks for one."""
+    if refused.log_reason is not None:
+        if refused.logged_value is not None:
+            logger.warning("MCP OAuth: %s: %s", refused.log_reason, auth.log_repr.repr(refused.logged_value))
+        else:
+            logger.warning("MCP OAuth: %s", refused.log_reason)
+    return HTTPException(status_code=400, detail=refused.detail)
 
 
 # --- Discovery -------------------------------------------------------------
@@ -195,114 +191,7 @@ def authorization_server_metadata() -> JSONResponse:
     )
 
 
-def _is_supported_scope(scope: str) -> bool:
-    """Whether *scope* asks for ``mcp`` and nothing else; an empty one is the default, RFC 6749 §3.3."""
-    return set(scope.split()) <= {MCP_SCOPE}
-
-
 # --- Registration ----------------------------------------------------------
-
-
-class _ClientMetadata(BaseModel):
-    """The RFC 7591 metadata a registration keeps. Anything else in the body is ignored, as §2 allows."""
-
-    redirect_uris: list[_RedirectUri] | None = None
-    client_name: str = ""
-    grant_types: list[_GrantType] = Field(default=["authorization_code"], min_length=1)
-    response_types: list[_ResponseType] = Field(default=["code"], min_length=1)
-    token_endpoint_auth_method: str = "client_secret_post"
-    scope: str = MCP_SCOPE
-
-
-def _describe(invalid: ValidationError) -> str:
-    """The first problem only, as a field path and pydantic's own message.
-
-    Nothing from the body reaches the log or the response, and the size of neither follows the body:
-    a list of thousands of wrong elements is one error, not one line each.
-    """
-    first = invalid.errors()[0]
-    return f"{'.'.join(str(part) for part in first['loc']) or 'body'}: {first['msg']}"
-
-
-def _as_delivered(uri: str) -> AnyUrl:
-    """``uri`` as the browser reads it once ``auth.client_redirect`` sends it there.
-
-    ``RedirectResponse`` percent-quotes the URL on the way out, which changes what some characters
-    mean: a backslash, which the URL standard reads as ``/``, arrives as ``%5C`` and leaves whatever
-    precedes the next ``@`` as user info. So the registered string is sent through that same
-    redirect and its ``Location`` parsed by ``AnyUrl``, which parses as a browser does (WHATWG);
-    the query the redirect appends cannot move the authority. Raises ``ValidationError`` when that
-    form is not a URL.
-    """
-    return AnyUrl(auth.client_redirect(uri, "").headers["location"])
-
-
-def _redirect_uri_is_safe(uri: str) -> bool:
-    """Whether ``uri`` may receive an authorization code.
-
-    It must be ``https``, or ``http`` to localhost, and carry no userinfo, as the browser reads it,
-    so the host checked is the host the code is delivered to (#1702).
-    """
-    try:
-        parsed = _as_delivered(uri)
-    except ValidationError:
-        return False
-    if parsed.username is not None or parsed.password is not None:
-        return False
-    return parsed.scheme == "https" or (parsed.scheme == "http" and parsed.host in ("localhost", "127.0.0.1"))
-
-
-def _redirect_host_is_allowed(uri: str) -> bool:
-    """Whether ``uri``'s delivered host is permitted by ``ALLOWED_REDIRECT_HOSTS``.
-
-    Empty means unrestricted. Called only on URIs that already passed :func:`_redirect_uri_is_safe`.
-    """
-    allowed = settings.allowed_redirect_hosts
-    return not allowed or _as_delivered(uri).host in allowed
-
-
-def _validate_registration_body(raw: bytes) -> _ClientMetadata:
-    try:
-        return _ClientMetadata.model_validate_json(raw)
-    except ValidationError as invalid:
-        problems = _describe(invalid)
-        logger.warning("MCP OAuth: rejected registration with invalid client metadata: %s", problems)
-        raise HTTPException(status_code=400, detail=f"invalid_client_metadata: {problems}") from invalid
-
-
-def _validate_auth_method(metadata: _ClientMetadata) -> str:
-    auth_method = metadata.token_endpoint_auth_method
-    if auth_method not in TOKEN_ENDPOINT_AUTH_METHODS:
-        logger.warning(
-            "MCP OAuth: rejected token_endpoint_auth_method during registration: %s", auth.log_repr.repr(auth_method)
-        )
-        raise HTTPException(
-            status_code=400,
-            detail=f"token_endpoint_auth_method must be one of {', '.join(TOKEN_ENDPOINT_AUTH_METHODS)}",
-        )
-    return auth_method
-
-
-def _validate_scope(metadata: _ClientMetadata) -> None:
-    if not _is_supported_scope(metadata.scope):
-        logger.warning("MCP OAuth: rejected scope during registration: %s", auth.log_repr.repr(metadata.scope))
-        raise HTTPException(status_code=400, detail=f"invalid_client_metadata: scope must be {MCP_SCOPE}")
-
-
-def _validate_redirect_uris(redirect_uris: list[str]) -> None:
-    for uri in redirect_uris:
-        if not _redirect_uri_is_safe(uri):
-            logger.warning("MCP OAuth: rejected unsafe redirect_uri during registration: %s", auth.log_repr.repr(uri))
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "redirect_uri must use https with no user info "
-                    "(or http://localhost / http://127.0.0.1 for development)"
-                ),
-            )
-        if not _redirect_host_is_allowed(uri):
-            logger.warning("MCP OAuth: rejected unlisted redirect_uri during registration: %s", auth.log_repr.repr(uri))
-            raise HTTPException(status_code=400, detail=_REDIRECT_HOST_NOT_ALLOWED)
 
 
 @router.post("/oauth/register", include_in_schema=False)
@@ -318,7 +207,7 @@ async def oauth_register(request: Request) -> JSONResponse:
     the flood. A registration never yields a token.
 
     Raises:
-        HTTPException 400: The body is not a JSON object of the shapes ``_ClientMetadata`` names, a
+        HTTPException 400: The body is not a JSON object of the shapes ``ClientMetadata`` names, a
             ``redirect_uri`` is not ``https`` (``http`` only for localhost) with no user info, its
             host is not in ``ALLOWED_REDIRECT_HOSTS`` when that setting is non-empty, it is longer
             than ``MAX_PARAM_LENGTH`` bytes as UTF-8, ``token_endpoint_auth_method`` is one the
@@ -328,12 +217,14 @@ async def oauth_register(request: Request) -> JSONResponse:
         HTTPException 413: The body is over ``MAX_BODY_BYTES``, refused by ``_BoundedBodyRoute``.
     """
     raw = await request.body()
-    metadata = _validate_registration_body(raw)
-    auth_method = _validate_auth_method(metadata)
-    _validate_scope(metadata)
-    redirect_uris = metadata.redirect_uris or []
-    _validate_redirect_uris(redirect_uris)
+    try:
+        metadata = validate_registration(
+            raw, allowed_hosts=settings.allowed_redirect_hosts, deliver=_delivered_location
+        )
+    except OAuthRuleError as refused:
+        raise _as_bad_request(refused) from refused
 
+    redirect_uris = metadata.redirect_uris or []
     client_id = str(uuid.uuid4())
     client_secret = secrets.token_urlsafe(32)
     now = datetime.now(UTC)
@@ -343,7 +234,7 @@ async def oauth_register(request: Request) -> JSONResponse:
         "client_name": metadata.client_name,
         "grant_types": metadata.grant_types,
         "response_types": metadata.response_types,
-        "token_endpoint_auth_method": auth_method,
+        "token_endpoint_auth_method": metadata.token_endpoint_auth_method,
         "scope": MCP_SCOPE,
         "expires_at": now + timedelta(seconds=UNUSED_CLIENT_TTL_SECONDS),
     }
@@ -381,7 +272,7 @@ def _consent_page(server_state: str, client_name: str, redirect_uri: str) -> HTM
     owner did not initiate announces itself instead of completing silently (confused deputy):
     without this page, ``/oauth/authorize`` sent the browser straight to Google and back to
     whatever client had registered, with nothing on any screen naming it. The host is shown on its own,
-    read as ``_redirect_uri_is_safe`` reads it, so it is the host the code reaches. The host leads
+    read as ``redirect_uri_is_safe`` reads it, so it is the host the code reaches. The host leads
     because it is the one value on the page Reli establishes; registration is open, so the name is
     whatever the client chose and is shown as self-declared (#1811).
     """
@@ -391,7 +282,7 @@ def _consent_page(server_state: str, client_name: str, redirect_uri: str) -> HTM
         if name
         else "It gave no name."
     )
-    host = html.escape(_as_delivered(redirect_uri).host or "")
+    host = html.escape(delivered_host(redirect_uri, deliver=_delivered_location))
     uri = html.escape(redirect_uri)
     state = html.escape(server_state)
     return HTMLResponse(
@@ -430,60 +321,48 @@ def oauth_authorize(
     if missing:
         logger.error("MCP OAuth: authorize refused, sign-in not configured: %s", ", ".join(missing))
         raise HTTPException(status_code=501, detail=auth.not_configured_detail(missing))
-    if response_type != "code":
-        raise HTTPException(status_code=400, detail="Only response_type=code is supported")
-    if code_challenge_method != "S256":
-        raise HTTPException(status_code=400, detail="Only code_challenge_method=S256 is supported")
-    if not _is_supported_scope(scope):
-        raise HTTPException(status_code=400, detail=f"invalid_scope: only scope={MCP_SCOPE} is supported")
-    if not redirect_uri:
-        raise HTTPException(status_code=400, detail="redirect_uri is required")
-    if not code_challenge:
-        raise HTTPException(status_code=400, detail="code_challenge is required (PKCE required)")
 
-    with auth.open_db_session() as session:
-        registered = cleanup_and_get(session, mcp_registered_clients, client_id)
-        if registered is None:
-            raise HTTPException(status_code=400, detail="Unknown client_id — register first via POST /oauth/register")
-        if redirect_uri not in registered["redirect_uris"]:
-            raise HTTPException(status_code=400, detail="redirect_uri not registered for this client")
-        # A registration stored before the check tightened can still hold an unsafe URI.
-        if not _redirect_uri_is_safe(redirect_uri):
-            logger.warning(
-                "MCP OAuth: refused stored unsafe redirect_uri for client %s: %s",
-                client_id,
-                auth.log_repr.repr(redirect_uri),
-            )
-            raise HTTPException(
-                status_code=400, detail="redirect_uri is not one this server accepts: re-register the client"
-            )
-        if not _redirect_host_is_allowed(redirect_uri):
-            logger.warning(
-                "MCP OAuth: refused unlisted redirect_uri for client %s: %s",
-                client_id,
-                auth.log_repr.repr(redirect_uri),
-            )
-            raise HTTPException(status_code=400, detail=_REDIRECT_HOST_NOT_ALLOWED)
-
-        server_state = secrets.token_urlsafe(32)
-        code_verifier = secrets.token_urlsafe(64)
-        cleanup_and_store(
-            session,
-            mcp_oauth_sessions,
-            server_state,
-            {
-                "client_state": state,
-                "redirect_uri": redirect_uri,
-                "code_challenge": code_challenge,
-                "code_challenge_method": code_challenge_method,
-                "client_id": client_id,
-                "scope": MCP_SCOPE,
-                "google_code_verifier": code_verifier,
-                "expires_at": datetime.now(UTC) + timedelta(seconds=SESSION_TTL_SECONDS),
-            },
+    try:
+        validate_authorize_request(
+            response_type=response_type,
+            code_challenge_method=code_challenge_method,
+            scope=scope,
+            redirect_uri=redirect_uri,
+            code_challenge=code_challenge,
         )
+        with auth.open_db_session() as session:
+            registered = cleanup_and_get(session, mcp_registered_clients, client_id)
+            registered_uris, client_name = (
+                (None, "") if registered is None else (registered["redirect_uris"], registered["client_name"])
+            )
+            validate_authorize_redirect(
+                client_id=client_id,
+                redirect_uri=redirect_uri,
+                registered_uris=registered_uris,
+                allowed_hosts=settings.allowed_redirect_hosts,
+                deliver=_delivered_location,
+            )
+            server_state = secrets.token_urlsafe(32)
+            code_verifier = secrets.token_urlsafe(64)
+            cleanup_and_store(
+                session,
+                mcp_oauth_sessions,
+                server_state,
+                {
+                    "client_state": state,
+                    "redirect_uri": redirect_uri,
+                    "code_challenge": code_challenge,
+                    "code_challenge_method": code_challenge_method,
+                    "client_id": client_id,
+                    "scope": MCP_SCOPE,
+                    "google_code_verifier": code_verifier,
+                    "expires_at": datetime.now(UTC) + timedelta(seconds=SESSION_TTL_SECONDS),
+                },
+            )
+    except OAuthRuleError as refused:
+        raise _as_bad_request(refused) from refused
 
-    return _consent_page(server_state, registered["client_name"], redirect_uri)
+    return _consent_page(server_state, client_name, redirect_uri)
 
 
 @router.post("/oauth/authorize/confirm", include_in_schema=False)
@@ -798,12 +677,14 @@ def _refuse_spent_code(session: Session, family_id: str, client_id: str, client_
 def _code_mismatch(consumed: _ConsumedCode, redirect_uri: str, code_verifier: str) -> _TokenError | None:
     if redirect_uri != consumed.redirect_uri:
         return _invalid_grant("redirect_uri mismatch: re-authorise the connector")
-    if consumed.code_challenge_method != "S256":
-        return _invalid_grant("Unsupported code_challenge_method: re-authorise the connector")
-    if not code_verifier:
-        return _invalid_grant("code_verifier is required")
-    if google_login.s256_challenge(code_verifier) != consumed.code_challenge:
-        return _invalid_grant("PKCE verification failed: re-authorise the connector")
+    try:
+        verify_pkce(
+            code_challenge=consumed.code_challenge,
+            code_challenge_method=consumed.code_challenge_method,
+            code_verifier=code_verifier,
+        )
+    except OAuthRuleError as refused:
+        return _invalid_grant(refused.detail)
     return None
 
 
