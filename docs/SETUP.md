@@ -142,7 +142,8 @@ Postgres holds production data. Every migration from the v4 baseline is additive
 `# reli:allow-destructive-ddl` opt-in comment in the migration file, which
 `backend/alembic/safety.py` checks at startup and `backend/tests/test_ddl_safety.py` covers. Test a
 migration against a copy first, never against the live database. Connection strings come from the
-environment — never hard-code one.
+environment — never hard-code one. To take a manual export of Reli's data outside MCP, see
+[DATA_EXPORT.md](DATA_EXPORT.md).
 
 ## CI/CD
 
