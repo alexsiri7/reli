@@ -6,6 +6,7 @@ changes, Reli's own records are sent only when a search asks for them — and th
 """
 
 import asyncio
+import logging
 import uuid
 
 import pytest
@@ -174,3 +175,82 @@ def test_the_limit_is_bounded_at_fifty(tools):
 def test_a_blank_query_is_refused(tools):
     with pytest.raises(ToolError):
         asyncio.run(reli_mcp.call_tool("search_things", {"query": "   "}))
+
+
+def _refuse_containing(monkeypatch, fake_embedder, word: str) -> list[list[str]]:
+    sent: list[list[str]] = []
+
+    def embed_or_refuse(texts):
+        sent.append(list(texts))
+        if any(word in text for text in texts):
+            raise embeddings.EmbeddingRefused("HTTP 400")
+        return fake_embedder(texts)
+
+    monkeypatch.setattr(embeddings, "embed", embed_or_refuse)
+    return sent
+
+
+def test_a_refused_text_costs_only_its_own_thing_its_meaning(tools, fake_embedder, monkeypatch, caplog):
+    monkeypatch.setattr(embeddings, "BATCH_SIZE", 3)
+    good_titles = [f"creatures learn {i}" for i in range(5)]
+    create_thing(actor="claude_interactive", title=good_titles[0])
+    bad = create_thing(actor="claude_interactive", title="forbidden flat")
+    for title in good_titles[1:]:
+        create_thing(actor="claude_interactive", title=title)
+
+    sent = _refuse_containing(monkeypatch, fake_embedder, "forbidden")
+    with caplog.at_level(logging.DEBUG):
+        found = search_things(query="characters adapt")
+
+    assert found["by_meaning"] is True
+    assert found["words_only"] == 1
+    assert set(_titles(found)) == set(good_titles)
+    assert bad["id"] in caplog.text
+    assert "forbidden flat" not in caplog.text
+
+    sent.clear()
+    by_word = search_things(query="flat")
+
+    assert sent == [["flat"]]
+    assert by_word["by_meaning"] is True
+    assert by_word["words_only"] == 1
+    assert _titles(by_word) == ["forbidden flat"]
+
+    update_thing(actor="claude_interactive", thing_id=uuid.UUID(bad["id"]), title="Lisbon flat")
+    after_edit = search_things(query="flat")
+
+    assert after_edit["by_meaning"] is True
+    assert after_edit["words_only"] == 0
+    assert _titles(after_edit) == ["Lisbon flat"]
+
+
+def test_when_every_text_in_scope_is_refused_the_answer_is_by_words(tools, fake_embedder, monkeypatch):
+    create_thing(actor="claude_interactive", title="forbidden flat")
+    sent = _refuse_containing(monkeypatch, fake_embedder, "forbidden")
+
+    first = search_things(query="flat")
+
+    assert first["by_meaning"] is False
+    assert first["words_only"] == 1
+    assert _titles(first) == ["forbidden flat"]
+    assert first["result"][0]["score"] == 1.0
+
+    sent.clear()
+    second = search_things(query="flat")
+
+    assert sent == []
+    assert second["by_meaning"] is False
+    assert second["words_only"] == 1
+    assert _titles(second) == ["forbidden flat"]
+
+
+def test_a_refused_query_falls_back_to_words_without_embedding_things(tools, fake_embedder, monkeypatch):
+    create_thing(actor="claude_interactive", title="Lisbon trip")
+    sent = _refuse_containing(monkeypatch, fake_embedder, "blocked")
+
+    found = search_things(query="Lisbon blocked")
+
+    assert sent == [["Lisbon blocked"]]
+    assert found["by_meaning"] is False
+    assert found["words_only"] == 1
+    assert _titles(found) == ["Lisbon trip"]
