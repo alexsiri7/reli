@@ -1,9 +1,12 @@
 """Tests for the destructive DDL safety guard in Alembic migrations."""
 
 import textwrap
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from alembic.config import Config as AlembicConfig
+from alembic.script import ScriptDirectory
 
 from backend.alembic.safety import (
     DestructiveDDLFound,
@@ -92,6 +95,52 @@ class TestFindDestructiveOps:
         findings = _find_destructive_ops_in_source(source)
         assert len(findings) == 1
         assert "DELETE FROM" in findings[0]
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            'op.execute(text("DROP TABLE things"))',
+            'op.execute(sa.text("DROP TABLE things"))',
+            'op.execute(sa.text("DELETE FROM things"))',
+            'op.execute(f"DROP TABLE {table}")',
+            'op.execute(f"ALTER TABLE {table} DROP CONSTRAINT {name}")',
+            'op.execute(sa.text(f"DROP TABLE {table}"))',
+            'op.execute(text(f"TRUNCATE {table}"))',
+        ],
+    )
+    def test_detects_destructive_sql_in_text_and_fstrings(self, statement):
+        source = textwrap.dedent(f"""\
+            from alembic import op
+            import sqlalchemy as sa
+            from sqlalchemy import text
+
+            def upgrade():
+                {statement}
+        """)
+        findings = _find_destructive_ops_in_source(source)
+        assert len(findings) == 1
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            'op.execute(text("SELECT 1"))',
+            'op.execute(sa.text("UPDATE things SET active = true"))',
+            'op.execute(f"CREATE INDEX ix_{col} ON {table} ({col})")',
+            'op.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")',
+            'op.execute(sa.text(f"SELECT {truncate} FROM {table}"))',
+        ],
+    )
+    def test_ignores_safe_sql_in_text_and_fstrings(self, statement):
+        source = textwrap.dedent(f"""\
+            from alembic import op
+            import sqlalchemy as sa
+            from sqlalchemy import text
+
+            def upgrade():
+                {statement}
+        """)
+        findings = _find_destructive_ops_in_source(source)
+        assert findings == []
 
     def test_detects_multiple_destructive_ops(self):
         source = textwrap.dedent("""\
@@ -350,3 +399,46 @@ class TestCheckPendingMigrations:
 
         # Should NOT raise — marker opts this migration out of the safety check
         check_pending_migrations(mock_script_dir, current_heads=set())
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            'op.execute(sa.text("DROP TABLE things"))',
+            'op.execute(f"DROP TABLE {table}")',
+        ],
+    )
+    def test_blocks_wrapped_and_fstring_destructive_migration(self, tmp_path, monkeypatch, statement):
+        """Wrapped text() and f-string destructive SQL are refused without an opt-in."""
+        monkeypatch.delenv("ALLOW_DESTRUCTIVE_DDL", raising=False)
+
+        migration_file = tmp_path / "abc123_drop_things.py"
+        migration_file.write_text(
+            textwrap.dedent(f"""\
+            from alembic import op
+            import sqlalchemy as sa
+
+            def upgrade():
+                table = "things"
+                {statement}
+        """)
+        )
+
+        mock_rev = MagicMock()
+        mock_rev.revision = "abc123"
+        mock_rev.doc = "drop things"
+        mock_rev.path = str(migration_file)
+
+        mock_script_dir = MagicMock()
+        mock_script_dir.walk_revisions.return_value = [mock_rev]
+
+        with pytest.raises(DestructiveDDLFound):
+            check_pending_migrations(mock_script_dir, current_heads=set())
+
+    def test_existing_repository_migrations_pass(self, monkeypatch):
+        """Every committed migration passes the safety check without ALLOW_DESTRUCTIVE_DDL."""
+        monkeypatch.delenv("ALLOW_DESTRUCTIVE_DDL", raising=False)
+
+        repo_root = Path(__file__).resolve().parents[2]
+        script_dir = ScriptDirectory.from_config(AlembicConfig(str(repo_root / "alembic.ini")))
+
+        check_pending_migrations(script_dir, current_heads=set())

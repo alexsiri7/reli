@@ -48,6 +48,30 @@ class DestructiveDDLFound(RuntimeError):
     """Raised when a migration contains destructive DDL without explicit opt-in."""
 
 
+def _extract_sql_text(node: ast.expr) -> str | None:
+    """Return SQL text from a string literal, f-string, or text()/sa.text() call."""
+    if (
+        isinstance(node, ast.Call)
+        and node.args
+        and (
+            (isinstance(node.func, ast.Name) and node.func.id == "text")
+            or (isinstance(node.func, ast.Attribute) and node.func.attr == "text")
+        )
+    ):
+        node = node.args[0]
+
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+
+    if isinstance(node, ast.JoinedStr):
+        return "".join(
+            part.value if isinstance(part, ast.Constant) and isinstance(part.value, str) else "{...}"
+            for part in node.values
+        )
+
+    return None
+
+
 def _find_destructive_ops_in_source(source: str) -> list[str]:
     """Parse Python source and return destructive op.* calls found in upgrade()."""
     findings: list[str] = []
@@ -74,18 +98,17 @@ def _find_destructive_ops_in_source(source: str) -> list[str]:
                             args_repr = f"('{first.value}'...)"
                     findings.append(f"op.{child.func.attr}{args_repr}")
 
-                # op.execute("DROP TABLE ...") or raw SQL strings
                 if (
                     isinstance(child, ast.Call)
                     and isinstance(child.func, ast.Attribute)
                     and child.func.attr == "execute"
                     and child.args
                 ):
-                    first = child.args[0]
-                    if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                    sql = _extract_sql_text(child.args[0])
+                    if sql is not None:
                         for pattern in _DESTRUCTIVE_SQL_PATTERNS:
-                            if pattern.search(first.value):
-                                findings.append(f"op.execute() with: {first.value[:80]}")
+                            if pattern.search(sql):
+                                findings.append(f"op.execute() with: {sql[:80]}")
                                 break
 
     return findings
