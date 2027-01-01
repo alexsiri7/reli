@@ -13,7 +13,7 @@ production.
 ## Keep exports outside the repository
 
 **This repository is public.** Never write an export inside the repository working tree, and never
-commit one (see `CLAUDE.md`).
+commit one (see [`CLAUDE.md`](../CLAUDE.md)).
 
 `.gitignore` and `.dockerignore` ignore `*.dump` and `*.sql.gz` as a safety net, but they do not
 cover every possible dump filename (such as `.sql` or custom names). Always write exports to a
@@ -22,10 +22,12 @@ files when you no longer need them.
 
 ## Prerequisites
 
-- `pg_dump` (and `pg_restore` to inspect or restore custom-format archives), at a major version
+- `pg_dump` (and `pg_restore` to verify or restore custom-format archives), at a major version
   matching or newer than the Postgres server.
 - `DATABASE_URL` set in the environment — never hard-coded in a file or committed.
-- `backend/certs/supabase-root-2021-ca.crt` from this repository (for production TLS verification).
+- [`backend/certs/supabase-root-2021-ca.crt`](../backend/certs/supabase-root-2021-ca.crt) from this
+  repository (owned by [`backend/db_engine.py`](../backend/db_engine.py) for production TLS
+  verification).
 
 ## Exporting production data
 
@@ -60,74 +62,32 @@ Notes:
   session-mode pooler or direct connection string for role `reli`, keeping `PGSSLMODE=verify-full`
   and `PGSSLROOTCERT`.
 
-### Graph-only export (excluding OAuth state and search cache)
-
-To export only the graph (`things`, `relationships`, `journal`), its enum types and triggers, and
-`alembic_version` — omitting the OAuth tables (account emails, flow state) and the regenerable
-search-embedding cache — exclude those tables from the schema dump:
-
-```bash
-umask 077
-mkdir -p "$HOME/reli-exports"
-OUT="$HOME/reli-exports/reli-graph-$(date -u +%Y%m%dT%H%M%SZ).dump"
-
-PGSSLMODE=verify-full \
-PGSSLROOTCERT=backend/certs/supabase-root-2021-ca.crt \
-pg_dump --format=custom --schema=reli \
-  --exclude-table='reli.mcp_*' \
-  --exclude-table=reli.web_oauth_sessions \
-  --exclude-table=reli.revoked_tokens \
-  --exclude-table=reli.search_embeddings \
-  --file="$OUT" "$DATABASE_URL"
-```
-
 ## What the export contains
 
-Treat every export file as sensitive personal data. A full `--schema=reli` dump contains:
+Treat every export file as sensitive personal data. A `--schema=reli` dump captures the entire
+`reli` schema:
 
-- **Graph tables** (`backend/db_models.py`):
-  - `things` — every Thing's title, description, notes, tags, URLs, check-in date, priority, and
-    active state (including preferences, observations, briefings, habits, heartbeats, and the
-    `#User` anchor).
-  - `relationships` — all directed edges between Things and their `context`.
-  - `journal` — the full append-only mutation history, including `before` and `after` snapshots of
-    every edit and deletion.
-- **OAuth flow-state and identity tables** (`backend/oauth_state.py`):
-  - `mcp_users` and `mcp_auth_codes` — Google account `subject` and `email` for accounts with live
-    refresh tokens and for any short-lived authorization codes in flight.
-  - `mcp_registered_clients` — OAuth client registrations (client names, redirect URIs; client
-    secrets are stored as SHA-256 digests).
-  - `mcp_refresh_tokens` and `revoked_tokens` — refresh-token families (stored as SHA-256 digests,
-    not redeemable plaintext tokens) and revoked JWT `jti` entries.
-  - `mcp_oauth_sessions` and `web_oauth_sessions` — short-lived in-flight sign-in state (including
-    PKCE `google_code_verifier` for any sign-in active during the dump).
-- **Search cache** (`backend/search.py`):
-  - `search_embeddings` — cached embedding vectors and digests derived from Thing text (not graph
-    state; rebuilt automatically by search).
-- **Migration bookkeeping**:
-  - `alembic_version` — current Alembic schema revision.
+- the full graph — Things, relationships, and the append-only journal history
+  ([`backend/db_models.py`](../backend/db_models.py));
+- the OAuth flow-state and identity tables, including Google account emails and subjects
+  ([`backend/oauth_state.py`](../backend/oauth_state.py));
+- the search-embedding cache derived from Thing text ([`backend/search.py`](../backend/search.py));
+- the Alembic migration revision (`alembic_version`).
 
 ## Verifying the archive
 
-Inspect the archive's table of contents without printing row data or restoring it:
+Verify both that every data block in the archive decompresses and reads cleanly, and that the table
+of contents lists only objects in schema `reli`:
 
 ```bash
-pg_restore --list "$OUT"
+pg_restore --file=/dev/null "$OUT" && pg_restore --list "$OUT"
 ```
 
-Confirm the archive reads cleanly and lists only objects in schema `reli`. If you ever restore an
-export into a local throwaway Postgres instance to inspect it, pass `--no-owner --no-privileges`
-to `pg_restore` — never restore over production.
+- `pg_restore --file=/dev/null "$OUT"` reads and decompresses the entire archive without connecting
+  to a database, printing row data, or writing a copy to disk; it exits non-zero on a truncated or
+  corrupt file (which `pg_restore --list` alone does not catch).
+- `pg_restore --list "$OUT"` prints the archive's table of contents (object metadata only, no row
+  data) so you can confirm every entry belongs to schema `reli`.
 
-## Local development database
-
-The `localdb` Postgres container (`docker compose --profile localdb up -d postgres`) uses schema
-`public` and speaks no TLS (`.env.example` sets `sslmode=disable` in `DATABASE_URL`):
-
-```bash
-umask 077
-mkdir -p "$HOME/reli-exports"
-OUT="$HOME/reli-exports/reli-local-$(date -u +%Y%m%dT%H%M%SZ).dump"
-
-pg_dump --format=custom --schema=public --file="$OUT" "$DATABASE_URL"
-```
+If you ever restore an export into a local throwaway Postgres instance to inspect it, pass
+`--no-owner --no-privileges` to `pg_restore` — never restore over production.
