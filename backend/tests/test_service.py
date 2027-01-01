@@ -800,6 +800,40 @@ def test_standing_evidence_cannot_be_retagged_as_relis_own_record(session, rejec
     assert updated.tags == [OBSERVATION_TAG, "#Kept"]
 
 
+def test_non_evidence_things_can_still_be_retagged_as_relis_own_record(session):
+    """#1988: the retag refusal applies only to Things that are sources of an EvidenceFor edge."""
+    evidence = create_thing(session, actor=Actor.CLAUDE_INTERACTIVE, title="rewrote title shorter")
+    preference = record_preference(
+        session,
+        actor=Actor.CLAUDE_SCHEDULED,
+        title="Prefers short titles",
+        scope="capture",
+        evidence_ids=[evidence.id],
+    )
+    unrelated = create_thing(session, actor=Actor.CLAUDE_INTERACTIVE, title="standalone note")
+    linked = create_thing(session, actor=Actor.CLAUDE_INTERACTIVE, title="linked note")
+    relate(
+        session,
+        actor=Actor.CLAUDE_INTERACTIVE,
+        source_thing_id=linked.id,
+        target_thing_id=preference.id,
+        relationship_type=RelationshipType.RELATED_TO,
+    )
+
+    updated_unrelated = update_thing(session, actor=Actor.CLAUDE_INTERACTIVE, thing_id=unrelated.id, tags=[HABIT_TAG])
+    updated_linked = update_thing(session, actor=Actor.CLAUDE_INTERACTIVE, thing_id=linked.id, tags=[HABIT_TAG])
+    updated_preference = update_thing(
+        session,
+        actor=Actor.CLAUDE_INTERACTIVE,
+        thing_id=preference.id,
+        tags=[*preference.tags, HABIT_TAG],
+    )
+
+    assert updated_unrelated.tags == [HABIT_TAG]
+    assert updated_linked.tags == [HABIT_TAG]
+    assert HABIT_TAG in updated_preference.tags
+
+
 def test_a_concurrent_tag_write_survives_a_rejection(session):
     """#1705: the rejection extends the tags as they stand when it writes, not as it first read them."""
     from backend.db_engine import get_engine
@@ -880,8 +914,10 @@ def test_relate_evidence_waits_for_a_concurrent_retag_and_is_refused(session):
 
     def attach_evidence() -> None:
         with Session(get_engine()) as racer:
-            # Prime the identity map before blocking so populate_existing is exercised too.
-            racer.get(ThingRecord, source.id)
+            # SQLAlchemy's identity map holds clean objects weakly; keep a strong reference so
+            # populate_existing=True is what refreshes the stale copy after the retag commits.
+            stale = racer.get(ThingRecord, source.id)
+            assert stale is not None
             try:
                 relate(
                     racer,
@@ -894,6 +930,7 @@ def test_relate_evidence_waits_for_a_concurrent_retag_and_is_refused(session):
                 outcome.append(exc)
             else:
                 outcome.append(None)
+            assert stale.id == source.id
 
     _race_against_open_transaction(session, attach_evidence)
 
