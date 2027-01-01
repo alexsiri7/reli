@@ -252,70 +252,102 @@ def _stored_key(store: Store, key: str) -> str:
     return credential_digest(key) if store.hashes_keys else key
 
 
+def _live_rows_besides(session: Session, store: Store, key: str) -> int:
+    """Count live rows other than *key* that count against ``store.max_entries``.
+
+    For a store with ``max_consumed``, only unconsumed rows count. Excluding *key* means replacing
+    an existing row in a full store neither refuses nor evicts.
+    """
+    table = store.model.__table__  # type: ignore[attr-defined]
+    pk = table.c[store.primary_key]
+    counted = select(func.count()).select_from(store.model).where(pk != key)
+    if store.max_consumed is not None:
+        counted = counted.where(table.c.consumed_at.is_(None))
+    return session.exec(counted).one()
+
+
+def _make_room(session: Session, store: Store, key: str) -> None:
+    """Apply the store's cap policy before inserting *key*: refuse, evict, or warn.
+
+    At ``max_entries``, an evicting store deletes the row(s) nearest ``expires_at`` (never *key*),
+    while a refusing store rolls back — purge and any prior uncommitted consume included — and
+    raises :class:`StoreFullError`. Below the cap, a refusing store warns on each insert that
+    reaches ``NEARLY_FULL`` of ``max_entries``. Does not commit.
+    """
+    others = _live_rows_besides(session, store, key)
+    table = store.model.__table__  # type: ignore[attr-defined]
+    if others < store.max_entries:
+        if not store.evicts and others + 1 >= store.max_entries * NEARLY_FULL:
+            logger.warning("%s is nearly full: %d of %d entries", table.name, others + 1, store.max_entries)
+        return
+    if not store.evicts:
+        session.rollback()
+        raise StoreFullError(f"{table.name} is full ({store.max_entries} entries)")
+    pk = table.c[store.primary_key]
+    nearest_expiry = select(pk).where(pk != key).order_by(table.c.expires_at).limit(others - store.max_entries + 1)
+    evicted = session.execute(
+        delete(store.model).where(pk.in_(nearest_expiry)).returning(pk).execution_options(synchronize_session=False)
+    ).all()
+    logger.warning(
+        "%s is full (%d entries): evicted %d row(s) nearest expiry", table.name, store.max_entries, len(evicted)
+    )
+
+
+def _trim_consumed(session: Session, store: Store, key: str) -> None:
+    """Forget consumed rows past ``store.max_consumed``, earliest-consumed first, excluding *key*.
+
+    No-op for stores without a consumed pool. Does not commit.
+    """
+    if store.max_consumed is None:
+        return
+    table = store.model.__table__  # type: ignore[attr-defined]
+    pk = table.c[store.primary_key]
+    beyond_pool = (
+        select(pk)
+        .where(pk != key, table.c.consumed_at.is_not(None))
+        .order_by(table.c.consumed_at.desc())
+        .offset(store.max_consumed)
+    )
+    forgotten = session.execute(
+        delete(store.model).where(pk.in_(beyond_pool)).returning(pk).execution_options(synchronize_session=False)
+    ).all()
+    if forgotten:
+        logger.warning(
+            "%s holds %d consumed rows: forgot %d consumed earliest",
+            table.name,
+            store.max_consumed,
+            len(forgotten),
+        )
+
+
+def _replace_row(session: Session, store: Store, key: str, values: dict[str, Any]) -> None:
+    """Delete any existing row under *key* and add the replacement. Does not commit."""
+    existing = session.get(store.model, key)
+    if existing is not None:
+        session.delete(existing)
+        session.flush()
+    session.add(store.model(**{store.primary_key: key, **values}))
+
+
 def cleanup_and_store(session: Session, store: Store, key: str, values: dict[str, Any]) -> None:
-    """Insert *values* under *key*, replacing any row already there.
+    """Insert *values* under *key*, replacing any row already there, and commit.
 
-    The cap counts the rows other than *key* — for a store with ``max_consumed``, only the
-    unconsumed ones: replacing a row in a full store neither refuses nor evicts, and an eviction
-    never removes the row about to be replaced. Consumed rows past ``max_consumed`` are forgotten in
-    the same transaction. A non-evicting store warns on each insert that takes it to
-    ``NEARLY_FULL`` of its cap.
-
-    A refusal rolls back rather than committing, purge included: the session may be carrying an
-    uncommitted consume from :func:`consume_refresh_token` or :func:`consume_auth_code`, and
-    committing it here would leave a grant the caller never got to exchange spent — a refresh
-    token's retry reading as a replay (#1537), or an authorization code lost instead of retryable
-    within its 60 seconds. For ``mcp_refresh_tokens`` a rotation frees the live slot it fills, so
-    only a new family can be refused.
+    Runs the purge, cap check, consumed-pool trim, and row write in one transaction. A refusal
+    rolls back rather than committing, purge included: the session may be carrying an uncommitted
+    consume from :func:`consume_refresh_token` or :func:`consume_auth_code`, and committing it here
+    would leave a grant the caller never got to exchange spent — a refresh token's retry reading as
+    a replay (#1537), or an authorization code lost instead of retryable within its 60 seconds. For
+    ``mcp_refresh_tokens`` a rotation frees the live slot it fills, so only a new family can be
+    refused.
 
     Raises:
         StoreFullError: The store holds ``max_entries`` live rows and does not evict.
     """
     key = _stored_key(store, key)
     _purge_expired(session, store)
-    table = store.model.__table__  # type: ignore[attr-defined]
-    pk = table.c[store.primary_key]
-    counted = select(func.count()).select_from(store.model).where(pk != key)
-    if store.max_consumed is not None:
-        counted = counted.where(table.c.consumed_at.is_(None))
-    others = session.exec(counted).one()
-    if others >= store.max_entries:
-        if not store.evicts:
-            session.rollback()
-            raise StoreFullError(f"{table.name} is full ({store.max_entries} entries)")
-        nearest_expiry = select(pk).where(pk != key).order_by(table.c.expires_at).limit(others - store.max_entries + 1)
-        evicted = session.execute(
-            delete(store.model).where(pk.in_(nearest_expiry)).returning(pk).execution_options(synchronize_session=False)
-        ).all()
-        logger.warning(
-            "%s is full (%d entries): evicted %d row(s) nearest expiry", table.name, store.max_entries, len(evicted)
-        )
-    elif not store.evicts and others + 1 >= store.max_entries * NEARLY_FULL:
-        logger.warning("%s is nearly full: %d of %d entries", table.name, others + 1, store.max_entries)
-
-    if store.max_consumed is not None:
-        beyond_pool = (
-            select(pk)
-            .where(pk != key, table.c.consumed_at.is_not(None))
-            .order_by(table.c.consumed_at.desc())
-            .offset(store.max_consumed)
-        )
-        forgotten = session.execute(
-            delete(store.model).where(pk.in_(beyond_pool)).returning(pk).execution_options(synchronize_session=False)
-        ).all()
-        if forgotten:
-            logger.warning(
-                "%s holds %d consumed rows: forgot %d consumed earliest",
-                table.name,
-                store.max_consumed,
-                len(forgotten),
-            )
-
-    existing = session.get(store.model, key)
-    if existing is not None:
-        session.delete(existing)
-        session.flush()
-    session.add(store.model(**{store.primary_key: key, **values}))
+    _make_room(session, store, key)
+    _trim_consumed(session, store, key)
+    _replace_row(session, store, key, values)
     session.commit()
 
 
