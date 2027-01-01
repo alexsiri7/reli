@@ -103,6 +103,62 @@ class TestFindDestructiveOps:
         assert len(findings) == 1
         assert "DELETE FROM" in findings[0]
 
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            'op.execute(text("DROP TABLE things"))',
+            'op.execute(sa.text("DROP TABLE things"))',
+            'op.execute(sa.text("DELETE FROM things"))',
+            'op.execute(sa.text(text="DROP TABLE things"))',
+            'op.execute(sa.text("DELETE FROM things WHERE id = :id").bindparams(id=1))',
+            'op.execute(sa.text("DROP TABLE things").execution_options(autocommit=True))',
+            'op.execute(text(text="DROP TABLE things").bindparams(id=1).execution_options(autocommit=True))',
+            'op.execute(f"DROP TABLE {table}")',
+            'op.execute(f"ALTER TABLE {table} DROP CONSTRAINT {name}")',
+            'op.execute(sa.text(f"DROP TABLE {table}"))',
+            'op.execute(text(f"TRUNCATE {table}"))',
+            'op.execute(sa.text(f"DELETE FROM {table} WHERE id = :id").bindparams(id=1))',
+        ],
+    )
+    def test_detects_destructive_sql_in_text_and_fstrings(self, statement):
+        source = textwrap.dedent(f"""\
+            from alembic import op
+            import sqlalchemy as sa
+            from sqlalchemy import text
+
+            def upgrade():
+                {statement}
+        """)
+        findings = _find_destructive_ops_in_source(source)
+        assert len(findings) == 1
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            'op.execute(text("SELECT 1"))',
+            'op.execute(sa.text("UPDATE things SET active = true"))',
+            'op.execute(sa.text(text="SELECT 1"))',
+            'op.execute(sa.text("SELECT 1 FROM things WHERE id = :id").bindparams(id=1))',
+            'op.execute(sa.text("UPDATE things SET active = true").execution_options(autocommit=True))',
+            'op.execute(text("SELECT 1").bindparams(text="DROP TABLE things"))',
+            'op.execute(f"CREATE INDEX ix_{col} ON {table} ({col})")',
+            'op.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")',
+            'op.execute(sa.text(f"SELECT {truncate} FROM {table}"))',
+            'op.execute(sa.text(f"SELECT {truncate} FROM {table} WHERE id = :id").bindparams(id=1))',
+        ],
+    )
+    def test_ignores_safe_sql_in_text_and_fstrings(self, statement):
+        source = textwrap.dedent(f"""\
+            from alembic import op
+            import sqlalchemy as sa
+            from sqlalchemy import text
+
+            def upgrade():
+                {statement}
+        """)
+        findings = _find_destructive_ops_in_source(source)
+        assert findings == []
+
     def test_detects_multiple_destructive_ops(self):
         source = textwrap.dedent("""\
             from alembic import op
