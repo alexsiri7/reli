@@ -37,12 +37,12 @@ import uuid
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any, NamedTuple
+from typing import Annotated, Any, Literal, NamedTuple, get_args
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.routing import APIRoute
-from pydantic import AfterValidator, AnyUrl, BaseModel, ValidationError
+from pydantic import AfterValidator, AnyUrl, BaseModel, Field, ValidationError
 from sqlmodel import Session
 
 from . import auth, google_login
@@ -99,6 +99,12 @@ _REDIRECT_HOST_NOT_ALLOWED = (
 # body or not at all. Registration refuses any other, so a client is never told to authenticate a
 # way that would fail.
 TOKEN_ENDPOINT_AUTH_METHODS = ("none", "client_secret_post")
+# The only grant and response types /oauth/authorize and /oauth/token implement. Registration
+# refuses any other, so a client is never promised a flow this server does not support.
+_GrantType = Literal["authorization_code", "refresh_token"]
+_ResponseType = Literal["code"]
+GRANT_TYPES: tuple[str, ...] = get_args(_GrantType)
+RESPONSE_TYPES: tuple[str, ...] = get_args(_ResponseType)
 # The one scope there is: every token grants the whole graph, so any other name would promise a
 # narrower grant than the token carries.
 MCP_SCOPE = "mcp"
@@ -180,8 +186,8 @@ def authorization_server_metadata() -> JSONResponse:
             "authorization_endpoint": f"{base}/oauth/authorize",
             "token_endpoint": f"{base}/oauth/token",
             "registration_endpoint": f"{base}/oauth/register",
-            "response_types_supported": ["code"],
-            "grant_types_supported": ["authorization_code", "refresh_token"],
+            "response_types_supported": list(RESPONSE_TYPES),
+            "grant_types_supported": list(GRANT_TYPES),
             "code_challenge_methods_supported": ["S256"],
             "token_endpoint_auth_methods_supported": list(TOKEN_ENDPOINT_AUTH_METHODS),
             "scopes_supported": [MCP_SCOPE],
@@ -202,8 +208,8 @@ class _ClientMetadata(BaseModel):
 
     redirect_uris: list[_RedirectUri] | None = None
     client_name: str = ""
-    grant_types: list[str] = ["authorization_code"]
-    response_types: list[str] = ["code"]
+    grant_types: list[_GrantType] = Field(default=["authorization_code"], min_length=1)
+    response_types: list[_ResponseType] = Field(default=["code"], min_length=1)
     token_endpoint_auth_method: str = "client_secret_post"
     scope: str = MCP_SCOPE
 
@@ -316,7 +322,9 @@ async def oauth_register(request: Request) -> JSONResponse:
             ``redirect_uri`` is not ``https`` (``http`` only for localhost) with no user info, its
             host is not in ``ALLOWED_REDIRECT_HOSTS`` when that setting is non-empty, it is longer
             than ``MAX_PARAM_LENGTH`` bytes as UTF-8, ``token_endpoint_auth_method`` is one the
-            token endpoint does not implement, or ``scope`` names anything but ``mcp``.
+            token endpoint does not implement, ``scope`` names anything but ``mcp``, ``grant_types``
+            is empty or names anything outside ``GRANT_TYPES``, or ``response_types`` is empty or
+            names anything outside ``RESPONSE_TYPES``.
         HTTPException 413: The body is over ``MAX_BODY_BYTES``, refused by ``_BoundedBodyRoute``.
     """
     raw = await request.body()
@@ -640,6 +648,14 @@ def _may_refresh(client: dict[str, Any]) -> bool:
     return "refresh_token" in client["grant_types"]
 
 
+def _require_registered_grant(client: dict[str, Any], grant_type: str) -> None:
+    """Refuse *grant_type* unless *client* registered it (RFC 6749 §5.2 ``unauthorized_client``)."""
+    if grant_type not in client["grant_types"]:
+        raise _TokenError(
+            400, "unauthorized_client", f"This client did not register the {grant_type} grant: re-register it"
+        )
+
+
 def _issue_tokens(
     session: Session,
     grant: _Grant,
@@ -732,10 +748,7 @@ def _exchange_refresh_token(session: Session, refresh_token: str, client_id: str
     if grant is None:
         raise _invalid_grant(_REFRESH_TOKEN_GONE)
     client = _authenticated_holder(session, grant, client_id, client_secret)
-    if not _may_refresh(client):
-        raise _TokenError(
-            400, "unauthorized_client", "This client did not register the refresh_token grant: re-authorise it"
-        )
+    _require_registered_grant(client, "refresh_token")
     row = consume_refresh_token(session, refresh_token)
     if row is None:
         revoked = revoke_refresh_token_family(session, grant["family_id"])
@@ -810,6 +823,7 @@ def _exchange_authorization_code(
     if grant is None:
         raise _refuse_spent_code(session, family_id, client_id, client_secret)
     client = _authenticated_holder(session, grant, client_id, client_secret)
+    _require_registered_grant(client, "authorization_code")
     row = consume_auth_code(session, code)
     if row is None:
         raise _refuse_spent_code(session, family_id, client_id, client_secret)

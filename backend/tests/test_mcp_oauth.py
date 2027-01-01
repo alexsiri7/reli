@@ -433,6 +433,78 @@ def test_register_grants_mcp_when_asked_for_it_or_for_the_default(client, sessio
     assert cleanup_and_get(session, mcp_registered_clients, response.json()["client_id"])["scope"] == "mcp"
 
 
+@pytest.mark.parametrize(
+    ("grant_types", "expected_detail"),
+    [
+        ([], "invalid_client_metadata: grant_types: List should have at least 1 item after validation, not 0"),
+        (
+            ["client_credentials"],
+            "invalid_client_metadata: grant_types.0: Input should be 'authorization_code' or 'refresh_token'",
+        ),
+        (
+            ["authorization_code", "client_credentials"],
+            "invalid_client_metadata: grant_types.1: Input should be 'authorization_code' or 'refresh_token'",
+        ),
+    ],
+    ids=["empty", "unsupported", "mixed"],
+)
+def test_register_refuses_unsupported_or_empty_grant_types_and_stores_nothing(
+    client, session, grant_types, expected_detail
+):
+    response = client.post("/oauth/register", json={"redirect_uris": [CLIENT_REDIRECT], "grant_types": grant_types})
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == expected_detail
+    assert session.exec(select(func.count()).select_from(McpRegisteredClientRecord)).one() == 0
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ({}, ["authorization_code"]),
+        ({"grant_types": ["authorization_code", "refresh_token"]}, ["authorization_code", "refresh_token"]),
+        ({"grant_types": ["refresh_token"]}, ["refresh_token"]),
+    ],
+    ids=["omitted", "code-and-refresh", "refresh-only"],
+)
+def test_register_accepts_supported_grant_types(client, session, body, expected):
+    response = client.post("/oauth/register", json={"redirect_uris": [CLIENT_REDIRECT], **body})
+
+    assert response.status_code == 201, response.text
+    assert response.json()["grant_types"] == expected
+    assert cleanup_and_get(session, mcp_registered_clients, response.json()["client_id"])["grant_types"] == expected
+
+
+@pytest.mark.parametrize(
+    ("response_types", "expected_detail"),
+    [
+        ([], "invalid_client_metadata: response_types: List should have at least 1 item after validation, not 0"),
+        (["token"], "invalid_client_metadata: response_types.0: Input should be 'code'"),
+        (["code", "token"], "invalid_client_metadata: response_types.1: Input should be 'code'"),
+    ],
+    ids=["empty", "unsupported", "mixed"],
+)
+def test_register_refuses_unsupported_or_empty_response_types_and_stores_nothing(
+    client, session, response_types, expected_detail
+):
+    response = client.post(
+        "/oauth/register", json={"redirect_uris": [CLIENT_REDIRECT], "response_types": response_types}
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == expected_detail
+    assert session.exec(select(func.count()).select_from(McpRegisteredClientRecord)).one() == 0
+
+
+@pytest.mark.parametrize("body", [{}, {"response_types": ["code"]}], ids=["omitted", "code"])
+def test_register_accepts_supported_response_types(client, session, body):
+    response = client.post("/oauth/register", json={"redirect_uris": [CLIENT_REDIRECT], **body})
+
+    assert response.status_code == 201, response.text
+    assert response.json()["response_types"] == ["code"]
+    assert cleanup_and_get(session, mcp_registered_clients, response.json()["client_id"])["response_types"] == ["code"]
+
+
 def test_register_reports_one_problem_however_many_the_body_holds(client):
     """The refusal must not grow with the body: a flood of wrong elements is not a flood of detail."""
     body = {"redirect_uris": [0] * ((mcp_oauth.MAX_BODY_BYTES - 100) // 2)}
@@ -1135,6 +1207,21 @@ def test_a_refresh_grant_is_refused_for_a_client_that_did_not_register_refresh_t
     assert response.status_code == 400
     assert response.json()["error"] == "unauthorized_client"
     assert session.exec(select(func.count()).select_from(McpRefreshTokenRecord)).one() == 1
+
+
+def test_a_code_exchange_is_refused_for_a_client_that_did_not_register_authorization_code(client, session):
+    """A client without the authorization_code grant cannot redeem a code, and leaves the code unconsumed."""
+    registered = _register(client, grant_types=["refresh_token"])
+    code = _seed_code(session, registered["client_id"], "verifier")
+
+    response = _token(client, code=code, client_id=registered["client_id"], code_verifier="verifier")
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "unauthorized_client"
+    assert "authorization_code" in response.json()["error_description"]
+    assert "re-register" in response.json()["error_description"]
+    assert cleanup_and_get(session, mcp_auth_codes, code) is not None
+    assert session.exec(select(func.count()).select_from(McpRefreshTokenRecord)).one() == 0
 
 
 def test_a_code_exchange_issues_tokens_without_a_response(client, session):
