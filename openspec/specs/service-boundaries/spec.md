@@ -117,12 +117,12 @@ When a pull request closes an issue labelled as vetted only by automated screeni
 
 ### Requirement: The denylist names the unsafe changes
 
-The denylist SHALL cover listed CI, deploy, configuration and agent-instruction files; files whose path names secret or auth handling; a new dependency or dependency source; changed package scripts, dependency overrides or build settings in a manifest; added code that runs processes, reads the environment or opens sockets; and migration SQL that names a listed system or shared schema or runs a listed privileged statement, such as a grant or a role change.
+The denylist SHALL match listed patterns, not intent: CI, deploy, config and agent-instruction paths; paths containing a secret or auth word, except Markdown, fixtures and snapshots; in the manifest sections it compares, new dependencies or sources and added or changed scripts, overrides or build settings; added lines with a listed process, environment or socket call; and added migration SQL, outside single quotes, with a listed statement or a listed schema's table after a keyword like TABLE.
 
 #### Scenario: A migration reaches a shared schema
 - GIVEN an issue vetted only by automated screening
-- WHEN a pull request closing it adds a migration that alters a table in the "public" schema
-- THEN the check fails naming that schema
+- WHEN a pull request closing it adds a `.sql` migration containing `ALTER TABLE public.example ADD COLUMN note text`
+- THEN the check fails naming the "public" schema
 
 #### Scenario: A package script is edited
 - GIVEN an issue vetted only by automated screening
