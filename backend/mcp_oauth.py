@@ -798,11 +798,12 @@ def _refuse_spent_code(session: Session, family_id: str, client_id: str, client_
 def _code_mismatch(consumed: _ConsumedCode, redirect_uri: str, code_verifier: str) -> _TokenError | None:
     if redirect_uri != consumed.redirect_uri:
         return _invalid_grant("redirect_uri mismatch: re-authorise the connector")
-    if consumed.code_challenge_method == "S256":
-        if not code_verifier:
-            return _invalid_grant("code_verifier is required")
-        if google_login.s256_challenge(code_verifier) != consumed.code_challenge:
-            return _invalid_grant("PKCE verification failed: re-authorise the connector")
+    if consumed.code_challenge_method != "S256":
+        return _invalid_grant("Unsupported code_challenge_method: re-authorise the connector")
+    if not code_verifier:
+        return _invalid_grant("code_verifier is required")
+    if google_login.s256_challenge(code_verifier) != consumed.code_challenge:
+        return _invalid_grant("PKCE verification failed: re-authorise the connector")
     return None
 
 
