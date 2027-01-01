@@ -97,6 +97,8 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        # Keep configured values (e.g. ALLOWED_SUBJECTS or secrets) out of boot ValidationError logs.
+        hide_input_in_errors=True,
     )
 
     # --- Database ---

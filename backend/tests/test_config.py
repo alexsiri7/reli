@@ -3,7 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
-from backend.config import MIN_SECRET_KEY_BYTES, Settings, parse_subjects
+from backend.config import MIN_SECRET_KEY_BYTES, Settings
 
 
 def test_database_url_raises_when_unset():
@@ -219,7 +219,17 @@ def test_a_malformed_allowed_subjects_fails_the_boot(value):
         Settings(DATABASE_URL="x", ALLOWED_SUBJECTS=value)
 
 
-def test_parse_subjects_error_does_not_repeat_the_malformed_entry():
-    with pytest.raises(ValueError) as exc_info:
-        parse_subjects("owner@example.com")
-    assert "owner@example.com" not in str(exc_info.value)
+@pytest.mark.parametrize(
+    ("value", "forbidden"),
+    [
+        ("owner@example.com", ("owner@example.com",)),
+        ('111111,"222222"', ("111111", "222222")),
+    ],
+    ids=["mis-pasted-email", "valid-beside-malformed"],
+)
+def test_a_malformed_allowed_subjects_boot_error_does_not_repeat_the_value(value, forbidden):
+    with pytest.raises(ValidationError, match="ALLOWED_SUBJECTS") as exc_info:
+        Settings(DATABASE_URL="x", ALLOWED_SUBJECTS=value)
+    message = str(exc_info.value)
+    for fragment in forbidden:
+        assert fragment not in message
