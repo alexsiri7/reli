@@ -14,8 +14,6 @@ describes as not needing signature validation.
 
 from __future__ import annotations
 
-import base64
-import hashlib
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
@@ -24,6 +22,7 @@ import httpx
 import jwt
 
 from .config import settings
+from .oauth_client_rules import s256_challenge as s256_challenge
 
 AUTH_SCOPES: tuple[str, ...] = ("openid", "email")
 
@@ -46,11 +45,6 @@ class Identity:
 
     subject: str
     email: str
-
-
-def s256_challenge(verifier: str) -> str:
-    """The PKCE ``S256`` challenge for *verifier* (RFC 7636 §4.2)."""
-    return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
 
 
 def authorization_url(state: str, code_verifier: str) -> str:
