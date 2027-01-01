@@ -24,6 +24,7 @@ def test_sign_in_settings_default_to_empty_and_do_not_raise():
 
     assert settings.SECRET_KEY == ""
     assert settings.ALLOWED_EMAILS == ""
+    assert settings.ALLOWED_SUBJECTS == ""
     assert settings.GOOGLE_AUTH_REDIRECT_URI == ""
     assert settings.RELI_BASE_URL == ""
     assert settings.ALLOWED_REDIRECT_HOSTS == ""
@@ -172,3 +173,63 @@ def test_a_malformed_allowed_redirect_hosts_fails_the_boot(value):
     """A typo must fail the boot rather than silently mean unrestricted or the wrong host."""
     with pytest.raises(ValidationError, match="ALLOWED_REDIRECT_HOSTS"):
         Settings(DATABASE_URL="x", ALLOWED_REDIRECT_HOSTS=value)
+
+
+def test_allowed_subjects_defaults_to_empty_strips_and_keeps_case():
+    assert Settings(DATABASE_URL="x", ALLOWED_SUBJECTS="").allowed_subjects == frozenset()
+    assert Settings(DATABASE_URL="x", ALLOWED_SUBJECTS="   ").allowed_subjects == frozenset()
+    assert Settings(DATABASE_URL="x", ALLOWED_SUBJECTS=" 1234567890 , AbC987 ,").allowed_subjects == {
+        "1234567890",
+        "AbC987",
+    }
+    max_length = "1" * 255
+    assert Settings(DATABASE_URL="x", ALLOWED_SUBJECTS=max_length).allowed_subjects == {max_length}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "owner@example.com",
+        '"1234567890"',
+        "'1234567890'",
+        "123;456",
+        "123 456",
+        "ALLOWED_SUBJECTS=123",
+        ",",
+        " , ",
+        "1" * 256,
+        "é123",
+    ],
+    ids=[
+        "email",
+        "double-quotes",
+        "single-quotes",
+        "semicolon",
+        "embedded-space",
+        "key-equals-value",
+        "comma-only",
+        "spaced-comma",
+        "too-long",
+        "non-ascii",
+    ],
+)
+def test_a_malformed_allowed_subjects_fails_the_boot(value):
+    """A typo must fail the boot rather than silently ignore the restriction or lock out the owner."""
+    with pytest.raises(ValidationError, match="ALLOWED_SUBJECTS"):
+        Settings(DATABASE_URL="x", ALLOWED_SUBJECTS=value)
+
+
+@pytest.mark.parametrize(
+    ("value", "forbidden"),
+    [
+        ("owner@example.com", ("owner@example.com",)),
+        ('111111,"222222"', ("111111", "222222")),
+    ],
+    ids=["mis-pasted-email", "valid-beside-malformed"],
+)
+def test_a_malformed_allowed_subjects_boot_error_does_not_repeat_the_value(value, forbidden):
+    with pytest.raises(ValidationError, match="ALLOWED_SUBJECTS") as exc_info:
+        Settings(DATABASE_URL="x", ALLOWED_SUBJECTS=value)
+    message = str(exc_info.value)
+    for fragment in forbidden:
+        assert fragment not in message

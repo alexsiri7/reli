@@ -1,7 +1,8 @@
 """The JWTs Reli mints, the allowlist that decides who gets one, revocation, and shared sign-in helpers.
 
 Identity is the Google account: a token's ``sub`` is Google's ``sub`` and its ``email`` is the
-allowlisted address. The graph has no users table — v4 has one ``#User`` Thing and nothing to
+allowlisted address — checked against ``ALLOWED_EMAILS``, and against ``ALLOWED_SUBJECTS`` when
+that setting is configured. The graph has no users table — v4 has one ``#User`` Thing and nothing to
 attach a second identity to — so the identity lives in the token, in the authorization code that
 carries it between the callback and ``POST /oauth/token``, and in ``mcp_users``, which a live
 refresh token names by ``user_id`` (#1825).
@@ -84,7 +85,10 @@ SIGN_IN_SETTINGS: tuple[str, ...] = (
     "ALLOWED_EMAILS",
 )
 
-INVITE_ONLY = "This Reli is invite-only: sign in with the Google account listed in ALLOWED_EMAILS on the deploy."
+INVITE_ONLY = (
+    "This Reli is invite-only: sign in with the Google account listed in ALLOWED_EMAILS, "
+    "and in ALLOWED_SUBJECTS when it is set, on the deploy."
+)
 ACCOUNT_NOT_ALLOWED = "Account is not allowed: " + INVITE_ONLY
 NOT_SIGNED_IN = "Not signed in: sign in with Google at /."
 _SESSION_EXPIRED = "Session expired: sign in with Google at / again."
@@ -153,8 +157,14 @@ def not_configured_detail(missing: list[str]) -> str:
     )
 
 
-def is_allowed(email: str) -> bool:
-    return email.lower() in settings.allowed_emails
+def is_allowed(subject: str, email: str) -> bool:
+    """Whether the Google account (*subject*, *email*) is on the deploy's allowlist.
+
+    An email address can change hands while Google's ``sub`` is never reused, so when
+    ``ALLOWED_SUBJECTS`` is set both must match; when it is empty, ``ALLOWED_EMAILS`` decides alone.
+    """
+    subjects = settings.allowed_subjects
+    return email.lower() in settings.allowed_emails and (not subjects or subject in subjects)
 
 
 def create_jwt(subject: str, email: str, audience: str, family_id: str | None = None) -> str:
@@ -248,9 +258,10 @@ def admit(token: str, audience: str) -> dict[str, Any]:
     """The claims of *token* when it admits a request for *audience* — the one statement of that rule.
 
     A credential admits a request when ``SECRET_KEY`` is configured, the JWT decodes for *audience*
-    and this deploy's issuer, its email is still in ``ALLOWED_EMAILS`` (#1693) and logout has not
-    revoked its ``jti`` (#1699). The session cookie, the ``/mcp`` bearer check and the rate
-    limiter's keying all ask this function, so a new condition reaches all three at once.
+    and this deploy's issuer, its account is still allowed by ``ALLOWED_EMAILS`` (and
+    ``ALLOWED_SUBJECTS`` when set) (#1693) and logout has not revoked its ``jti`` (#1699). The
+    session cookie, the ``/mcp`` bearer check and the rate limiter's keying all ask this function,
+    so a new condition reaches all three at once.
 
     Raises:
         CredentialRefused: With the :class:`Refusal` naming the first condition that failed.
@@ -263,7 +274,7 @@ def admit(token: str, audience: str) -> dict[str, Any]:
         raise CredentialRefused(Refusal.EXPIRED) from expired
     except jwt.InvalidTokenError as invalid:
         raise CredentialRefused(Refusal.INVALID) from invalid
-    if not is_allowed(str(claims.get("email", ""))):
+    if not is_allowed(str(claims["sub"]), str(claims.get("email", ""))):
         raise CredentialRefused(Refusal.NOT_ALLOWED)
     if is_revoked(claims):
         raise CredentialRefused(Refusal.REVOKED)
@@ -325,7 +336,8 @@ def delete_host_cookie(response: Response, name: str) -> None:
 
 
 def google_identity(flow_name: str, flow: dict[str, Any], code: str) -> google_login.Identity | None:
-    """Who signed in at Google for *flow*, or ``None`` when that account is not in ``ALLOWED_EMAILS``.
+    """Who signed in at Google for *flow*, or ``None`` when that account is not allowed by
+    ``ALLOWED_EMAILS`` (and ``ALLOWED_SUBJECTS`` when set).
 
     Raises:
         HTTPException: 502 when Google refuses the exchange, its detail naming the human step.
@@ -336,7 +348,7 @@ def google_identity(flow_name: str, flow: dict[str, Any], code: str) -> google_l
         logger.error("%s sign-in failed at the Google exchange: %s", flow_name, failed)
         raise HTTPException(status_code=502, detail=str(failed)) from failed
 
-    if not is_allowed(identity.email):
-        logger.warning("Google sign-in refused: account not in ALLOWED_EMAILS")
+    if not is_allowed(identity.subject, identity.email):
+        logger.warning("Google sign-in refused: account not in ALLOWED_EMAILS or ALLOWED_SUBJECTS")
         return None
     return identity

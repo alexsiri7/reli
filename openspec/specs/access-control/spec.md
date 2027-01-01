@@ -17,7 +17,7 @@ Every route that serves graph data — the web view's data routes and the MCP en
 
 ### Requirement: Only allowlisted accounts are admitted
 
-Only Google accounts on the configured allowlist SHALL be admitted; an empty allowlist SHALL admit nobody. An account outside it SHALL be refused with a clear sentence rather than a blank failure. The allowlist SHALL be checked again whenever a credential is presented and on every token issuance, so removing an address ends that account's live sessions on their next request and its connector refresh chains.
+Only Google accounts on the configured allowlist SHALL be admitted; an empty allowlist SHALL admit nobody. The owner MAY also pin Google `sub` identifiers via `ALLOWED_SUBJECTS`; when set, both address and subject SHALL match at every allowlist check. Refusals SHALL give a clear sentence. The allowlist SHALL be re-checked on every credential presentation and token issuance, ending live sessions and refresh chains when an account leaves it.
 
 #### Scenario: A stranger signs in
 - GIVEN an account not on the allowlist
@@ -34,6 +34,12 @@ Only Google accounts on the configured allowlist SHALL be admitted; an empty all
 - GIVEN an unexpired web session cookie or MCP access token for an allowlisted address
 - WHEN the address is removed from the allowlist and the credential is next presented
 - THEN the request is refused with 401 and the invite-only sentence
+
+#### Scenario: Different Google account holding an allowlisted address
+- GIVEN `ALLOWED_SUBJECTS` is configured on the deploy
+- WHEN a different Google account whose address is in `ALLOWED_EMAILS` signs in, presents a live credential, or exchanges a code or refresh token
+- THEN the request is refused with the invite-only sentence
+- AND no session or token is issued and any live refresh chain for that grant is ended
 
 ### Requirement: A claude.ai connector authorises through Google
 

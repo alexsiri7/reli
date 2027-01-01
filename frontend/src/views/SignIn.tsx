@@ -7,7 +7,10 @@ import { signInUrl } from "../api";
  * server text, so nothing in the URL can put a sentence of its choosing on this page.
  */
 const ERRORS = new Map<string, string>([
-  ["invite_only", "This Reli is invite-only: sign in with the Google account listed in ALLOWED_EMAILS on the deploy."],
+  [
+    "invite_only",
+    "This Reli is invite-only: sign in with the Google account listed in ALLOWED_EMAILS, and in ALLOWED_SUBJECTS when it is set, on the deploy.",
+  ],
   ["cancelled", "Google sign-in was cancelled."],
 ]);
 

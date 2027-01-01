@@ -163,7 +163,8 @@ which `backend/main.py` calls **last** because its fallback answers every unmatc
 
 - `/mcp` — `_BearerTokenMiddleware` in `backend/mcp_server.py` requires an `Authorization: Bearer`
   of an `aud="mcp"` JWT that the OAuth 2.1 authorization server in `backend/mcp_oauth.py` minted
-  after a Google sign-in (`SECRET_KEY`, `ALLOWED_EMAILS`). When `ALLOWED_REDIRECT_HOSTS` is set,
+  after a Google sign-in (`SECRET_KEY`, `ALLOWED_EMAILS`, and optionally `ALLOWED_SUBJECTS` to pin
+  each account's Google `sub`). When `ALLOWED_REDIRECT_HOSTS` is set,
   `/oauth/register` and `/oauth/authorize` accept only redirect URIs whose delivered host is listed
   (empty leaves registration open to any `https` host). Its discovery, registration and token
   endpoints (`/.well-known/*`, `/oauth/*`) and Google's callback (`/api/auth/google/callback`) are
