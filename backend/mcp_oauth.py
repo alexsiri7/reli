@@ -37,12 +37,12 @@ import uuid
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any, NamedTuple
+from typing import Annotated, Any, Literal, NamedTuple, get_args
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.routing import APIRoute
-from pydantic import AfterValidator, AnyUrl, BaseModel, ValidationError
+from pydantic import AfterValidator, AnyUrl, BaseModel, Field, ValidationError
 from sqlmodel import Session
 
 from . import auth, google_login
@@ -101,8 +101,10 @@ _REDIRECT_HOST_NOT_ALLOWED = (
 TOKEN_ENDPOINT_AUTH_METHODS = ("none", "client_secret_post")
 # The only grant and response types /oauth/authorize and /oauth/token implement. Registration
 # refuses any other, so a client is never promised a flow this server does not support.
-GRANT_TYPES = ("authorization_code", "refresh_token")
-RESPONSE_TYPES = ("code",)
+_GrantType = Literal["authorization_code", "refresh_token"]
+_ResponseType = Literal["code"]
+GRANT_TYPES: tuple[str, ...] = get_args(_GrantType)
+RESPONSE_TYPES: tuple[str, ...] = get_args(_ResponseType)
 # The one scope there is: every token grants the whole graph, so any other name would promise a
 # narrower grant than the token carries.
 MCP_SCOPE = "mcp"
@@ -206,8 +208,8 @@ class _ClientMetadata(BaseModel):
 
     redirect_uris: list[_RedirectUri] | None = None
     client_name: str = ""
-    grant_types: list[str] = ["authorization_code"]
-    response_types: list[str] = ["code"]
+    grant_types: list[_GrantType] = Field(default=["authorization_code"], min_length=1)
+    response_types: list[_ResponseType] = Field(default=["code"], min_length=1)
     token_endpoint_auth_method: str = "client_secret_post"
     scope: str = MCP_SCOPE
 
@@ -287,30 +289,6 @@ def _validate_scope(metadata: _ClientMetadata) -> None:
         raise HTTPException(status_code=400, detail=f"invalid_client_metadata: scope must be {MCP_SCOPE}")
 
 
-def _validate_grant_types(metadata: _ClientMetadata) -> None:
-    if not metadata.grant_types or not set(metadata.grant_types) <= set(GRANT_TYPES):
-        logger.warning(
-            "MCP OAuth: rejected grant_types during registration: %s",
-            auth.log_repr.repr(", ".join(metadata.grant_types)),
-        )
-        raise HTTPException(
-            status_code=400,
-            detail=f"invalid_client_metadata: grant_types must be one or more of {', '.join(GRANT_TYPES)}",
-        )
-
-
-def _validate_response_types(metadata: _ClientMetadata) -> None:
-    if not metadata.response_types or not set(metadata.response_types) <= set(RESPONSE_TYPES):
-        logger.warning(
-            "MCP OAuth: rejected response_types during registration: %s",
-            auth.log_repr.repr(", ".join(metadata.response_types)),
-        )
-        raise HTTPException(
-            status_code=400,
-            detail=f"invalid_client_metadata: response_types must be {', '.join(RESPONSE_TYPES)}",
-        )
-
-
 def _validate_redirect_uris(redirect_uris: list[str]) -> None:
     for uri in redirect_uris:
         if not _redirect_uri_is_safe(uri):
@@ -353,8 +331,6 @@ async def oauth_register(request: Request) -> JSONResponse:
     metadata = _validate_registration_body(raw)
     auth_method = _validate_auth_method(metadata)
     _validate_scope(metadata)
-    _validate_grant_types(metadata)
-    _validate_response_types(metadata)
     redirect_uris = metadata.redirect_uris or []
     _validate_redirect_uris(redirect_uris)
 
@@ -676,7 +652,7 @@ def _require_registered_grant(client: dict[str, Any], grant_type: str) -> None:
     """Refuse *grant_type* unless *client* registered it (RFC 6749 §5.2 ``unauthorized_client``)."""
     if grant_type not in client["grant_types"]:
         raise _TokenError(
-            400, "unauthorized_client", f"This client did not register the {grant_type} grant: re-authorise it"
+            400, "unauthorized_client", f"This client did not register the {grant_type} grant: re-register it"
         )
 
 
