@@ -225,5 +225,6 @@ not read the graph. Design:
 | Public access | Cloudflare Tunnel | host infrastructure, pointed at `http://reli:8000`; not read by the app |
 | Errors | `backend/sentry.py` | optional; an empty `SENTRY_DSN` disables it |
 
-Runbooks: [ROLLBACK.md](ROLLBACK.md), [RAILWAY_TOKEN_ROTATION_742.md](RAILWAY_TOKEN_ROTATION_742.md),
+Runbooks: [ROLLBACK.md](ROLLBACK.md), [DATA_EXPORT.md](DATA_EXPORT.md),
+[RAILWAY_TOKEN_ROTATION_742.md](RAILWAY_TOKEN_ROTATION_742.md),
 [DEPLOYMENT_SECRETS.md](../DEPLOYMENT_SECRETS.md).
