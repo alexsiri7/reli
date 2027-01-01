@@ -91,6 +91,28 @@ def _find_destructive_ops_in_source(source: str) -> list[str]:
     return findings
 
 
+def _applied_revisions(
+    script_dir: ScriptDirectory,
+    current_heads: set[str],
+    known_revisions: set[str],
+) -> set[str]:
+    """Return every revision already applied: each known current head and all its ancestors."""
+    applied: set[str] = set()
+    for head in current_heads:
+        # Match exact revision IDs only: Alembic's walk_revisions also resolves symbolic
+        # names ("head", "heads") and partial prefixes, and raises on unknown revisions.
+        if head not in known_revisions:
+            logger.warning(
+                "Current database revision %r is not in the migration scripts — "
+                "ignoring it when resolving applied revisions",
+                head,
+            )
+            continue
+        for rev_script in script_dir.walk_revisions(base="base", head=head):
+            applied.add(rev_script.revision)
+    return applied
+
+
 def check_pending_migrations(
     script_dir: ScriptDirectory,
     current_heads: set[str],
@@ -108,13 +130,18 @@ def check_pending_migrations(
     if os.environ.get("ALLOW_DESTRUCTIVE_DDL", "").lower() in ("1", "true", "yes"):
         return
 
-    # Walk pending revisions
+    all_revisions = list(script_dir.walk_revisions())
+    applied = _applied_revisions(
+        script_dir,
+        current_heads,
+        known_revisions={rev.revision for rev in all_revisions},
+    )
+
     all_findings: dict[str, list[str]] = {}
 
-    for rev_script in script_dir.walk_revisions():
+    for rev_script in all_revisions:
         rev_id = rev_script.revision
-        # Skip if already applied
-        if rev_id in current_heads:
+        if rev_id in applied:
             continue
 
         source_path = Path(rev_script.path) if rev_script.path else None
