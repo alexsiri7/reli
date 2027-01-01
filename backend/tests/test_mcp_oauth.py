@@ -483,8 +483,29 @@ def test_register_refuses_an_auth_method_the_token_endpoint_does_not_implement(c
     assert response.status_code == 400
     detail = response.json()["detail"]
     assert "token_endpoint_auth_method" in detail
-    assert "client_secret_basic" in detail
+    assert "none" in detail
     assert "client_secret_post" in detail
+    assert "client_secret_basic" not in detail
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "marker"),
+    [
+        ("token_endpoint_auth_method", "bad-method-" + "m" * 1000, "bad-method-"),
+        ("token_endpoint_auth_method", "<script>alert(1)</script>", "alert(1)"),
+        ("redirect_uris", ["http://evil.example/" + "a" * 1000], "evil.example"),
+        ("redirect_uris", ["javascript:alert(1)"], "javascript:"),
+    ],
+    ids=["long_auth_method", "markup_auth_method", "long_redirect_uri", "javascript_redirect_uri"],
+)
+def test_register_refusals_do_not_reflect_submitted_values(client, field, value, marker):
+    """Refused registration responses explain the rule without echoing caller input back (#1989)."""
+    body = {"redirect_uris": [CLIENT_REDIRECT], field: value}
+
+    response = client.post("/oauth/register", json=body)
+
+    assert response.status_code == 400
+    assert marker not in response.text
 
 
 def test_register_refuses_a_body_over_the_cap_and_stores_nothing(client, session):

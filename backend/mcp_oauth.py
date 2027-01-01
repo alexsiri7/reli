@@ -272,7 +272,7 @@ def _validate_auth_method(metadata: _ClientMetadata) -> str:
         )
         raise HTTPException(
             status_code=400,
-            detail=f"token_endpoint_auth_method must be one of {', '.join(TOKEN_ENDPOINT_AUTH_METHODS)}: {auth_method}",
+            detail=f"token_endpoint_auth_method must be one of {', '.join(TOKEN_ENDPOINT_AUTH_METHODS)}",
         )
     return auth_method
 
@@ -291,7 +291,7 @@ def _validate_redirect_uris(redirect_uris: list[str]) -> None:
                 status_code=400,
                 detail=(
                     "redirect_uri must use https with no user info "
-                    f"(or http://localhost / http://127.0.0.1 for development): {uri}"
+                    "(or http://localhost / http://127.0.0.1 for development)"
                 ),
             )
         if not _redirect_host_is_allowed(uri):
