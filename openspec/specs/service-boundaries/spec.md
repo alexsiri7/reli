@@ -103,7 +103,7 @@ Every action and reusable workflow a workflow uses SHALL be named by its full co
 
 ### Requirement: Unsafe changes wait for the owner
 
-When a pull request closes an issue labelled as vetted only by automated screening, without the owner's approval label, a check SHALL fail if it makes a denylisted change: to CI, deploy or agent-instruction files, to secret or auth handling, a new dependency, code that runs processes, reads the environment or opens sockets, or SQL beyond the app's own schema. The check and its denylist SHALL come from the base branch, so a pull request cannot loosen them.
+When a pull request closes an issue labelled as vetted only by automated screening, without the owner's approval label, a check SHALL fail if it makes a change on the denylist, so that the owner reviews it. The check and its denylist SHALL come from the base branch, so a pull request cannot loosen them.
 
 #### Scenario: A screened issue's fix edits a workflow
 - GIVEN an issue vetted only by automated screening
@@ -114,6 +114,20 @@ When a pull request closes an issue labelled as vetted only by automated screeni
 - GIVEN an issue that also carries the owner's approval label
 - WHEN a pull request closing it changes a workflow file
 - THEN the check passes
+
+### Requirement: The denylist names the unsafe changes
+
+The denylist SHALL cover listed CI, deploy, configuration and agent-instruction files; files whose path names secret or auth handling; a new dependency or dependency source; changed package scripts, dependency overrides or build settings in a manifest; added code that runs processes, reads the environment or opens sockets; and migration SQL that names a listed system or shared schema or runs a listed privileged statement, such as a grant or a role change.
+
+#### Scenario: A migration reaches a shared schema
+- GIVEN an issue vetted only by automated screening
+- WHEN a pull request closing it adds a migration that alters a table in the "public" schema
+- THEN the check fails naming that schema
+
+#### Scenario: A package script is edited
+- GIVEN an issue vetted only by automated screening
+- WHEN a pull request closing it changes a script in the web view's package manifest
+- THEN the check fails naming that manifest
 
 ### Requirement: Images are pulled by digest and kept patched
 

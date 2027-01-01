@@ -100,7 +100,7 @@ When the signing secret is missing or shorter than 32 bytes, or any sign-in sett
 
 ### Requirement: Requests are rate limited
 
-Requests SHALL be limited per minute, by default to 5 for client registration, 10 for the other sign-in and OAuth routes, and 60 for the data routes, the MCP endpoint and discovery. A request over the limit SHALL be refused with 429 and a `Retry-After` header. On the data routes and the MCP endpoint a request with an admitted credential SHALL be counted by its account; every other request SHALL be counted by its client address. The health check and the page itself SHALL NOT be limited.
+Requests SHALL be limited per minute, by default to 5 for client registration, 10 for the other sign-in and OAuth routes, and 60 for the data routes, the MCP endpoint and discovery. A request over the limit SHALL be refused with 429 and a `Retry-After` header. In that last group a request with an admitted credential SHALL be counted by its account; every other request SHALL be counted by its client address. The health check and the page itself SHALL NOT be limited.
 
 #### Scenario: A flood without a credential
 - GIVEN a caller without a credential has used up its address's limit on the data routes
@@ -142,11 +142,11 @@ The writes a session cookie can make — signing out and rejecting a preference 
 - THEN it is refused with 403
 - AND the preference is unchanged and nothing is journalled
 
-### Requirement: A credential works only on the deploy that issued it
+### Requirement: A signed token works only on the deploy that issued it
 
-Every token Reli mints SHALL name the deploy that issued it, and a token naming any other issuer SHALL be refused, even when both deploys share a signing secret.
+Every MCP access token and web session token SHALL name the deploy that issued it, and one naming any other issuer SHALL be refused, even when both deploys share a signing secret.
 
 #### Scenario: A staging token presented to production
 - GIVEN staging and production share a signing secret and have different base URLs
-- WHEN a token staging minted is presented to production
+- WHEN an access token or session token staging issued is presented to production
 - THEN it is refused with 401

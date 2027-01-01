@@ -248,20 +248,26 @@ A Thing tagged "#FromInbox" SHALL be introduced as found in the inbox, so the ow
 
 ### Requirement: Unasked morning questions wait for a later morning
 
-The morning conversation SHALL keep the questions it has not yet asked in its heartbeat Thing's notes, shortening that list before it asks each one. A question that gets no answer because nobody is there SHALL end the run. A later morning SHALL ask the questions left over ahead of the others of their kind, dropping any whose Thing is no longer active and listing none twice.
+The morning conversation SHALL keep the queued questions it has not yet asked in its heartbeat Thing's notes, shortening that list before it asks each one. A question that gets no answer because nobody is there SHALL end the run. A later morning SHALL put each question left over at the front of its group, except that one whose Thing is no longer active SHALL be dropped, and one whose Thing is already in that morning's queue SHALL keep its place there and not be listed twice.
 
 #### Scenario: The owner leaves partway
 - GIVEN a morning with five questions, of which the owner answered two and left the third unanswered
+- AND the Things behind the last two are still active and not in the next morning's own queue
 - WHEN the next morning conversation builds its questions
-- THEN the two that were never asked are carried over, each at the front of its group
-- AND one whose Thing has since been archived is dropped
+- THEN each of the two never asked goes to the front of its group
 
-### Requirement: The morning records each question it asks
+#### Scenario: A left-over question whose Thing changed overnight
+- GIVEN two questions left over, one about a Thing since archived and one about a Thing the new briefing raises again
+- WHEN the next morning conversation builds its questions
+- THEN the first is dropped
+- AND the second is asked once, where the new queue already placed it
 
-Before asking a question, the morning conversation SHALL record it under the day's date in its heartbeat Thing's notes, and SHALL drop dates more than 14 days old. The weekly answer rate SHALL count the morning's questions from this record, so a question never asked is not counted as unanswered.
+### Requirement: The morning records each queued question it asks
+
+Before asking a question from its queue, the morning conversation SHALL record it under the day's date in its heartbeat Thing's notes, and SHALL drop dates more than 14 days old. The journal question and its follow-up are not queued and SHALL NOT be recorded there. The weekly answer rate SHALL count the morning's questions from this record, so a question never asked is not counted as unanswered.
 
 #### Scenario: Two questions never reached
-- GIVEN a morning with five questions of which three were asked
+- GIVEN a morning with five queued questions of which three were asked
 - WHEN the learning pass measures the week's answer rate
 - THEN that morning counts as three questions
 
