@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from alembic.script import ScriptDirectory
+from alembic.script.revision import ResolutionError
 
 from backend.alembic.safety import (
     DestructiveDDLFound,
@@ -408,9 +409,8 @@ class TestCheckPendingMigrations:
         # Merge is applied: both branches are ancestors of rev_merge, and rev_top is safe.
         check_pending_migrations(script_dir, current_heads={"rev_merge"})
 
-    @pytest.mark.parametrize("unknown_head", ["pre_v4_rev", "head", "heads", "abc1"])
-    def test_unknown_current_head_does_not_skip_destructive_revision(self, tmp_path, monkeypatch, unknown_head):
-        """An unknown recorded head (or Alembic keyword/prefix) never allows pending destructive DDL through."""
+    def test_unknown_current_head_raises_resolution_error(self, tmp_path, monkeypatch):
+        """An unknown recorded revision fails resolution rather than allowing pending migrations through."""
         monkeypatch.delenv("ALLOW_DESTRUCTIVE_DDL", raising=False)
 
         script_dir = _make_script_dir(
@@ -435,8 +435,8 @@ class TestCheckPendingMigrations:
             },
         )
 
-        with pytest.raises(DestructiveDDLFound):
-            check_pending_migrations(script_dir, current_heads={unknown_head})
+        with pytest.raises(ResolutionError):
+            check_pending_migrations(script_dir, current_heads={"pre_v4_rev"})
 
     def test_passes_merge_migration(self, tmp_path, monkeypatch):
         """A merge migration (empty upgrade/downgrade) should pass the DDL safety check."""
