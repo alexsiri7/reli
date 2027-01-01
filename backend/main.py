@@ -40,7 +40,10 @@ def _scrub_access_log(record: logging.LogRecord) -> bool:
 
     Google delivers the sign-in's ``code`` and ``state`` on the callback's URL, and uvicorn logs
     both the client address and the full request target of every request to a log whose retention
-    Reli does not control. Its protocols all log ``(client, method, target, http_version, status)``.
+    Reli does not control. Its HTTP protocols all log
+    ``(client, method, target, http_version, status)`` to ``uvicorn.access``; the image disables
+    WebSocket upgrades with ``--ws none`` so uvicorn's WebSocket protocols never log to
+    ``uvicorn.error``.
     """
     if isinstance(record.args, tuple) and len(record.args) == 5:
         _client, method, target, http_version, status = record.args

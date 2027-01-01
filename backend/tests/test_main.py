@@ -1,7 +1,6 @@
 """What the assembled app routes where."""
 
 import contextlib
-import io
 import json
 import logging
 import os
@@ -17,8 +16,6 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from uvicorn.config import LOGGING_CONFIG
-from uvicorn.logging import AccessFormatter
 
 from backend import auth, google_login
 from backend.config import settings
@@ -286,57 +283,36 @@ def _served_as_the_image():
         shutil.rmtree(sock_dir, ignore_errors=True)
 
 
-def test_the_access_log_carries_no_client_address_or_query_string():
+def test_the_access_log_carries_no_client_address_or_query_string(monkeypatch):
     """#1713, #1987: Google delivers ``code`` and ``state`` on the callback's URL, and uvicorn's
-    access log writes both the client address and the request target of every request. Served as
-    the image serves it, so the line under test is the one uvicorn really writes after its own
-    logging setup. The filter does not look at which route answered."""
+    access log writes both the client address and the request target of every request — including
+    WebSocket upgrades, which log to ``uvicorn.error`` unless ``--ws none`` disables them. Served
+    as the image serves it, with ``FORWARDED_ALLOW_IPS=*`` so uvicorn resolves a real client
+    address over the Unix socket."""
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "*")
     with _served_as_the_image() as (http_client, log):
-        response = http_client.get("/healthz", params={"code": "c0de-secret", "state": "st4te-secret"})
+        response = http_client.get(
+            "/healthz",
+            params={"code": "c0de-secret", "state": "st4te-secret"},
+            headers={"X-Forwarded-For": "203.0.113.42"},
+        )
+        upgrade = http_client.get(
+            "/healthz",
+            params={"code": "ws-c0de-secret", "state": "ws-st4te-secret"},
+            headers={
+                "X-Forwarded-For": "198.51.100.7",
+                "Connection": "Upgrade",
+                "Upgrade": "websocket",
+                "Sec-WebSocket-Version": "13",
+                "Sec-WebSocket-Key": "MDEyMzQ1Njc4OWFiY2RlZg==",
+            },
+        )
 
     assert response.status_code == 200
-    assert log[0].count('- - "GET /healthz HTTP/1.1" 200') == 2
-    assert "c0de-secret" not in log[0]
-    assert "st4te-secret" not in log[0]
-
-
-@pytest.mark.parametrize("client_addr", ["203.0.113.42:54321", "[2001:db8::1]:54321"])
-def test_access_log_filter_replaces_client_address_with_dash(client_addr):
-    """#1987: ``_served_as_the_image`` binds a Unix domain socket whose peer address is already
-    empty, so a filter that only replaced blank addresses would pass it while still logging real
-    TCP peers. Emit uvicorn's access-record shape through the live ``uvicorn.access`` logger and
-    format it with uvicorn's own ``AccessFormatter``."""
-    import backend.main  # noqa: F401
-
-    stream = io.StringIO()
-    handler = logging.StreamHandler(stream)
-    handler.setFormatter(AccessFormatter(fmt=LOGGING_CONFIG["formatters"]["access"]["fmt"], use_colors=False))
-    access_logger = logging.getLogger("uvicorn.access")
-    previous_level = access_logger.level
-    previous_propagate = access_logger.propagate
-    access_logger.addHandler(handler)
-    access_logger.setLevel(logging.INFO)
-    access_logger.propagate = False
-    try:
-        access_logger.info(
-            '%s - "%s %s HTTP/%s" %d',
-            client_addr,
-            "GET",
-            "/api/auth/google/callback?code=c0de-secret&state=st4te-secret",
-            "1.1",
-            200,
-        )
-    finally:
-        access_logger.removeHandler(handler)
-        access_logger.setLevel(previous_level)
-        access_logger.propagate = previous_propagate
-
-    line = stream.getvalue()
-    assert client_addr.rsplit(":", 1)[0] not in line
-    assert "54321" not in line
-    assert "c0de-secret" not in line
-    assert "st4te-secret" not in line
-    assert '- - "GET /api/auth/google/callback HTTP/1.1" 200 OK' in line
+    assert upgrade.status_code == 200
+    for leaked in ("203.0.113.42", "198.51.100.7", "c0de-secret", "st4te-secret", "ws-c0de-secret", "ws-st4te-secret"):
+        assert leaked not in log[0]
+    assert log[0].count('- - "GET /healthz HTTP/1.1" 200') == 3
 
 
 def test_the_image_names_no_server_software():
