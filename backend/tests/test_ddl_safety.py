@@ -1,15 +1,25 @@
 """Tests for the destructive DDL safety guard in Alembic migrations."""
 
 import textwrap
-from unittest.mock import MagicMock
+from pathlib import Path
 
 import pytest
+from alembic.script import ScriptDirectory
+from alembic.script.revision import ResolutionError
 
 from backend.alembic.safety import (
     DestructiveDDLFound,
     _find_destructive_ops_in_source,
     check_pending_migrations,
 )
+
+
+def _make_script_dir(tmp_path: Path, revisions: dict[str, str]) -> ScriptDirectory:
+    versions_dir = tmp_path / "versions"
+    versions_dir.mkdir(exist_ok=True)
+    for filename, content in revisions.items():
+        (versions_dir / filename).write_text(textwrap.dedent(content))
+    return ScriptDirectory(str(tmp_path))
 
 
 class TestFindDestructiveOps:
@@ -143,73 +153,59 @@ class TestFindDestructiveOps:
 
 
 class TestCheckPendingMigrations:
-    """Integration-style tests using a mock ScriptDirectory."""
+    """Tests for check_pending_migrations against real Alembic ScriptDirectory graphs."""
 
     @pytest.mark.parametrize("value", ["true", "TRUE", "True", "1", "yes", "YES"])
     def test_env_var_override_allows_a_destructive_migration(self, tmp_path, monkeypatch, value):
         """ALLOW_DESTRUCTIVE_DDL lets through a migration that is refused without it, in any case."""
-        migration_file = tmp_path / "abc123_drop_users.py"
-        migration_file.write_text(
-            textwrap.dedent("""\
-            from alembic import op
+        script_dir = _make_script_dir(
+            tmp_path,
+            {
+                "abc123_drop_users.py": """\
+                    revision = 'abc123'
+                    down_revision = None
 
-            def upgrade():
-                op.drop_table('users')
-        """)
+                    from alembic import op
+
+                    def upgrade():
+                        op.drop_table('users')
+                """,
+            },
         )
-
-        mock_rev = MagicMock()
-        mock_rev.revision = "abc123"
-        mock_rev.doc = "drop users"
-        mock_rev.path = str(migration_file)
-
-        mock_script_dir = MagicMock()
-        mock_script_dir.walk_revisions.return_value = [mock_rev]
 
         monkeypatch.delenv("ALLOW_DESTRUCTIVE_DDL", raising=False)
         with pytest.raises(DestructiveDDLFound):
-            check_pending_migrations(mock_script_dir, current_heads=set())
+            check_pending_migrations(script_dir, current_heads=set())
 
         monkeypatch.setenv("ALLOW_DESTRUCTIVE_DDL", value)
 
         # Should not raise
-        check_pending_migrations(mock_script_dir, current_heads=set())
+        check_pending_migrations(script_dir, current_heads=set())
 
     def test_blocks_destructive_migration(self, tmp_path, monkeypatch):
         """A pending migration with drop_table should raise."""
         monkeypatch.delenv("ALLOW_DESTRUCTIVE_DDL", raising=False)
 
-        # Create a fake migration file
-        versions_dir = tmp_path / "versions"
-        versions_dir.mkdir()
-        migration_file = versions_dir / "abc123_drop_users.py"
-        migration_file.write_text(
-            textwrap.dedent("""\
-            revision = 'abc123'
-            down_revision = None
+        script_dir = _make_script_dir(
+            tmp_path,
+            {
+                "abc123_drop_users.py": """\
+                    revision = 'abc123'
+                    down_revision = None
 
-            from alembic import op
+                    from alembic import op
 
-            def upgrade():
-                op.drop_table('users')
+                    def upgrade():
+                        op.drop_table('users')
 
-            def downgrade():
-                op.create_table('users')
-        """)
+                    def downgrade():
+                        op.create_table('users')
+                """,
+            },
         )
 
-        # Mock script directory
-        mock_rev = MagicMock()
-        mock_rev.revision = "abc123"
-        mock_rev.doc = "drop users"
-        mock_rev.path = str(migration_file)
-
-        mock_script_dir = MagicMock()
-        mock_script_dir.walk_revisions.return_value = [mock_rev]
-        mock_script_dir.get_heads.return_value = ("abc123",)
-
         with pytest.raises(DestructiveDDLFound) as exc_info:
-            check_pending_migrations(mock_script_dir, current_heads=set())
+            check_pending_migrations(script_dir, current_heads=set())
 
         error_msg = str(exc_info.value)
         assert "drop_table" in error_msg
@@ -220,133 +216,286 @@ class TestCheckPendingMigrations:
         """A pending migration with only safe ops should pass."""
         monkeypatch.delenv("ALLOW_DESTRUCTIVE_DDL", raising=False)
 
-        versions_dir = tmp_path / "versions"
-        versions_dir.mkdir()
-        migration_file = versions_dir / "def456_add_column.py"
-        migration_file.write_text(
-            textwrap.dedent("""\
-            revision = 'def456'
-            down_revision = None
+        script_dir = _make_script_dir(
+            tmp_path,
+            {
+                "def456_add_column.py": """\
+                    revision = 'def456'
+                    down_revision = None
 
-            from alembic import op
-            import sqlalchemy as sa
+                    from alembic import op
+                    import sqlalchemy as sa
 
-            def upgrade():
-                op.add_column('users', sa.Column('bio', sa.Text()))
+                    def upgrade():
+                        op.add_column('users', sa.Column('bio', sa.Text()))
 
-            def downgrade():
-                op.drop_column('users', 'bio')
-        """)
+                    def downgrade():
+                        op.drop_column('users', 'bio')
+                """,
+            },
         )
 
-        mock_rev = MagicMock()
-        mock_rev.revision = "def456"
-        mock_rev.doc = "add column"
-        mock_rev.path = str(migration_file)
-
-        mock_script_dir = MagicMock()
-        mock_script_dir.walk_revisions.return_value = [mock_rev]
-        mock_script_dir.get_heads.return_value = ("def456",)
-
-        # Should not raise
-        check_pending_migrations(mock_script_dir, current_heads=set())
+        check_pending_migrations(script_dir, current_heads=set())
 
     def test_skips_already_applied(self, tmp_path, monkeypatch):
-        """Already-applied revisions should be skipped."""
+        """Already-applied head revisions should be skipped."""
         monkeypatch.delenv("ALLOW_DESTRUCTIVE_DDL", raising=False)
 
-        versions_dir = tmp_path / "versions"
-        versions_dir.mkdir()
-        migration_file = versions_dir / "abc123_drop_users.py"
-        migration_file.write_text(
-            textwrap.dedent("""\
-            revision = 'abc123'
-            down_revision = None
+        script_dir = _make_script_dir(
+            tmp_path,
+            {
+                "abc123_drop_users.py": """\
+                    revision = 'abc123'
+                    down_revision = None
 
-            from alembic import op
+                    from alembic import op
 
-            def upgrade():
-                op.drop_table('users')
+                    def upgrade():
+                        op.drop_table('users')
 
-            def downgrade():
-                pass
-        """)
+                    def downgrade():
+                        pass
+                """,
+            },
         )
 
-        mock_rev = MagicMock()
-        mock_rev.revision = "abc123"
-        mock_rev.doc = "drop users"
-        mock_rev.path = str(migration_file)
+        check_pending_migrations(script_dir, current_heads={"abc123"})
 
-        mock_script_dir = MagicMock()
-        mock_script_dir.walk_revisions.return_value = [mock_rev]
+    def test_skips_applied_destructive_ancestor(self, tmp_path, monkeypatch):
+        """Applied ancestors of the current head are not scanned, while a fresh DB scans every revision."""
+        monkeypatch.delenv("ALLOW_DESTRUCTIVE_DDL", raising=False)
 
-        # abc123 is already applied — should not raise
-        check_pending_migrations(mock_script_dir, current_heads={"abc123"})
+        script_dir = _make_script_dir(
+            tmp_path,
+            {
+                "01_drop_users.py": """\
+                    revision = 'rev_a'
+                    down_revision = None
+
+                    from alembic import op
+
+                    def upgrade():
+                        op.drop_table('users')
+                """,
+                "02_add_bio.py": """\
+                    revision = 'rev_b'
+                    down_revision = 'rev_a'
+
+                    from alembic import op
+                    import sqlalchemy as sa
+
+                    def upgrade():
+                        op.add_column('things', sa.Column('bio', sa.Text()))
+                """,
+                "03_add_index.py": """\
+                    revision = 'rev_c'
+                    down_revision = 'rev_b'
+
+                    from alembic import op
+
+                    def upgrade():
+                        op.create_index('ix_things_bio', 'things', ['bio'])
+                """,
+            },
+        )
+
+        # Fresh DB scans every revision, including rev_a.
+        with pytest.raises(DestructiveDDLFound):
+            check_pending_migrations(script_dir, current_heads=set())
+
+        # Partly migrated past rev_a (with safe rev_c pending): rev_a is already applied.
+        check_pending_migrations(script_dir, current_heads={"rev_b"})
+
+        # Fully migrated at head: rev_a is two steps below head and already applied.
+        check_pending_migrations(script_dir, current_heads={"rev_c"})
+
+    def test_blocks_unapplied_destructive_revision_on_partly_migrated_db(self, tmp_path, monkeypatch):
+        """An unapplied unmarked destructive revision is refused without re-reporting applied ancestors."""
+        monkeypatch.delenv("ALLOW_DESTRUCTIVE_DDL", raising=False)
+
+        script_dir = _make_script_dir(
+            tmp_path,
+            {
+                "01_old_drop.py": """\
+                    revision = 'rev_a'
+                    down_revision = None
+
+                    from alembic import op
+
+                    def upgrade():
+                        op.drop_table('legacy_table')
+                """,
+                "02_safe_middle.py": """\
+                    revision = 'rev_b'
+                    down_revision = 'rev_a'
+
+                    from alembic import op
+                    import sqlalchemy as sa
+
+                    def upgrade():
+                        op.add_column('things', sa.Column('bio', sa.Text()))
+                """,
+                "03_pending_drop.py": """\
+                    revision = 'rev_c'
+                    down_revision = 'rev_b'
+
+                    from alembic import op
+
+                    def upgrade():
+                        op.drop_column('things', 'obsolete')
+                """,
+            },
+        )
+
+        with pytest.raises(DestructiveDDLFound) as exc_info:
+            check_pending_migrations(script_dir, current_heads={"rev_b"})
+
+        error_msg = str(exc_info.value)
+        assert "rev_c" in error_msg
+        assert "rev_a" not in error_msg
+
+    def test_merge_graph_skips_applied_branch_ancestors_and_scans_unapplied_branch(self, tmp_path, monkeypatch):
+        """A merge head marks both branches applied; being on one branch still scans the unapplied sibling."""
+        monkeypatch.delenv("ALLOW_DESTRUCTIVE_DDL", raising=False)
+
+        script_dir = _make_script_dir(
+            tmp_path,
+            {
+                "01_base.py": """\
+                    revision = 'rev_base'
+                    down_revision = None
+
+                    def upgrade():
+                        pass
+                """,
+                "02_branch_a_destructive.py": """\
+                    revision = 'rev_branch_a'
+                    down_revision = 'rev_base'
+
+                    from alembic import op
+
+                    def upgrade():
+                        op.drop_table('old_branch_table')
+                """,
+                "03_branch_b_safe.py": """\
+                    revision = 'rev_branch_b'
+                    down_revision = 'rev_base'
+
+                    def upgrade():
+                        pass
+                """,
+                "04_merge.py": """\
+                    revision = 'rev_merge'
+                    down_revision = ('rev_branch_a', 'rev_branch_b')
+
+                    def upgrade():
+                        pass
+                """,
+                "05_after_merge.py": """\
+                    revision = 'rev_top'
+                    down_revision = 'rev_merge'
+
+                    def upgrade():
+                        pass
+                """,
+            },
+        )
+
+        # Only branch B is applied: branch A is not an ancestor of rev_branch_b and must still be refused.
+        with pytest.raises(DestructiveDDLFound) as exc_info:
+            check_pending_migrations(script_dir, current_heads={"rev_branch_b"})
+        assert "rev_branch_a" in str(exc_info.value)
+
+        # Merge is applied: both branches are ancestors of rev_merge, and rev_top is safe.
+        check_pending_migrations(script_dir, current_heads={"rev_merge"})
+
+    def test_unknown_current_head_raises_resolution_error(self, tmp_path, monkeypatch):
+        """An unknown recorded revision fails resolution rather than allowing pending migrations through."""
+        monkeypatch.delenv("ALLOW_DESTRUCTIVE_DDL", raising=False)
+
+        script_dir = _make_script_dir(
+            tmp_path,
+            {
+                "01_destructive.py": """\
+                    revision = 'abc12345'
+                    down_revision = None
+
+                    from alembic import op
+
+                    def upgrade():
+                        op.drop_table('users')
+                """,
+                "02_safe.py": """\
+                    revision = 'def67890'
+                    down_revision = 'abc12345'
+
+                    def upgrade():
+                        pass
+                """,
+            },
+        )
+
+        with pytest.raises(ResolutionError):
+            check_pending_migrations(script_dir, current_heads={"pre_v4_rev"})
 
     def test_passes_merge_migration(self, tmp_path, monkeypatch):
         """A merge migration (empty upgrade/downgrade) should pass the DDL safety check."""
         monkeypatch.delenv("ALLOW_DESTRUCTIVE_DDL", raising=False)
 
-        versions_dir = tmp_path / "versions"
-        versions_dir.mkdir()
-        migration_file = versions_dir / "1a2b3c4d5e6f_merge_heads.py"
-        migration_file.write_text(
-            textwrap.dedent("""\
-            revision = '1a2b3c4d5e6f'
-            down_revision = ('h2i3j4k5l6m7', 'l6m7n8o9p0q1')
+        script_dir = _make_script_dir(
+            tmp_path,
+            {
+                "h2i3j4k5l6m7_branch_a.py": """\
+                    revision = 'h2i3j4k5l6m7'
+                    down_revision = None
 
-            def upgrade() -> None:
-                pass
+                    def upgrade() -> None:
+                        pass
+                """,
+                "l6m7n8o9p0q1_branch_b.py": """\
+                    revision = 'l6m7n8o9p0q1'
+                    down_revision = None
 
-            def downgrade() -> None:
-                pass
-        """)
+                    def upgrade() -> None:
+                        pass
+                """,
+                "1a2b3c4d5e6f_merge_heads.py": """\
+                    revision = '1a2b3c4d5e6f'
+                    down_revision = ('h2i3j4k5l6m7', 'l6m7n8o9p0q1')
+
+                    def upgrade() -> None:
+                        pass
+
+                    def downgrade() -> None:
+                        pass
+                """,
+            },
         )
 
-        mock_rev = MagicMock()
-        mock_rev.revision = "1a2b3c4d5e6f"
-        mock_rev.doc = "merge heads"
-        mock_rev.path = str(migration_file)
-
-        mock_script_dir = MagicMock()
-        mock_script_dir.walk_revisions.return_value = [mock_rev]
-        mock_script_dir.get_heads.return_value = ("1a2b3c4d5e6f",)
-
-        # Should not raise — empty upgrade body has no destructive ops
-        check_pending_migrations(mock_script_dir, current_heads=set())
+        check_pending_migrations(script_dir, current_heads=set())
 
     def test_allows_migration_with_per_migration_marker(self, tmp_path, monkeypatch):
         """Migration with # reli:allow-destructive-ddl marker bypasses the safety check."""
         monkeypatch.delenv("ALLOW_DESTRUCTIVE_DDL", raising=False)
 
-        versions_dir = tmp_path / "versions"
-        versions_dir.mkdir()
-        migration_file = versions_dir / "ghi789_drop_col.py"
-        migration_file.write_text(
-            textwrap.dedent("""\
-            # reli:allow-destructive-ddl — data migrated before this drop
+        script_dir = _make_script_dir(
+            tmp_path,
+            {
+                "ghi789_drop_col.py": """\
+                    # reli:allow-destructive-ddl — data migrated before this drop
 
-            revision = 'ghi789'
-            down_revision = None
+                    revision = 'ghi789'
+                    down_revision = None
 
-            from alembic import op
+                    from alembic import op
 
-            def upgrade():
-                op.drop_column('things', 'parent_id')
+                    def upgrade():
+                        op.drop_column('things', 'parent_id')
 
-            def downgrade():
-                pass
-        """)
+                    def downgrade():
+                        pass
+                """,
+            },
         )
 
-        mock_rev = MagicMock()
-        mock_rev.revision = "ghi789"
-        mock_rev.doc = "drop parent_id"
-        mock_rev.path = str(migration_file)
-
-        mock_script_dir = MagicMock()
-        mock_script_dir.walk_revisions.return_value = [mock_rev]
-
-        # Should NOT raise — marker opts this migration out of the safety check
-        check_pending_migrations(mock_script_dir, current_heads=set())
+        check_pending_migrations(script_dir, current_heads=set())

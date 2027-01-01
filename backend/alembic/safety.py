@@ -108,13 +108,13 @@ def check_pending_migrations(
     if os.environ.get("ALLOW_DESTRUCTIVE_DDL", "").lower() in ("1", "true", "yes"):
         return
 
-    # Walk pending revisions
+    applied = {rev.revision for rev in script_dir.iterate_revisions(tuple(current_heads), "base")}
+
     all_findings: dict[str, list[str]] = {}
 
     for rev_script in script_dir.walk_revisions():
         rev_id = rev_script.revision
-        # Skip if already applied
-        if rev_id in current_heads:
+        if rev_id in applied:
             continue
 
         source_path = Path(rev_script.path) if rev_script.path else None
