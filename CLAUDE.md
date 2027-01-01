@@ -212,8 +212,10 @@ agents cannot perform or verify; do not claim it is done):
 - **Set it:** put the `sub` of every account in `ALLOWED_EMAILS` into `ALLOWED_SUBJECTS`, then
   confirm the web view still loads.
 - **Recover, if the Google account is replaced:** confirm you control the address, clear
-  `ALLOWED_SUBJECTS`, sign in again, read the new `sub`, and set it. While it is empty, only the
-  email is checked.
+  `ALLOWED_SUBJECTS`, sign in at the web view with the new account, and decode the `sub` claim of
+  that fresh `__Host-reli_session` cookie locally (never paste the cookie into a website, and do
+  not read `mcp_users`, which a web sign-in never writes and may still list the old account's
+  `sub`), then set `ALLOWED_SUBJECTS` to it. While it is empty, only the email is checked.
 
 **Revoking a connector.** Removing an address from `ALLOWED_EMAILS` is checked again whenever a
 credential is presented, not just at the Google callback (#1693): `web_session` refuses a session
