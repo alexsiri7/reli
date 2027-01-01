@@ -246,9 +246,28 @@ A Thing tagged "#FromInbox" SHALL be introduced as found in the inbox, so the ow
 - WHEN the owner says it does not need tracking
 - THEN it is archived as "claude_interactive" in the same turn
 
+### Requirement: Unasked morning questions wait for a later morning
+
+The morning conversation SHALL keep the questions it has not yet asked in its heartbeat Thing's notes, shortening that list before it asks each one. A question that gets no answer because nobody is there SHALL end the run. A later morning SHALL ask the questions left over ahead of the others of their kind, dropping any whose Thing is no longer active and listing none twice.
+
+#### Scenario: The owner leaves partway
+- GIVEN a morning with five questions, of which the owner answered two and left the third unanswered
+- WHEN the next morning conversation builds its questions
+- THEN the two that were never asked are carried over, each at the front of its group
+- AND one whose Thing has since been archived is dropped
+
+### Requirement: The morning records each question it asks
+
+Before asking a question, the morning conversation SHALL record it under the day's date in its heartbeat Thing's notes, and SHALL drop dates more than 14 days old. The weekly answer rate SHALL count the morning's questions from this record, so a question never asked is not counted as unanswered.
+
+#### Scenario: Two questions never reached
+- GIVEN a morning with five questions of which three were asked
+- WHEN the learning pass measures the week's answer rate
+- THEN that morning counts as three questions
+
 ### Requirement: A missed run is noticed in-session
 
-Each task SHALL own one never-archived Thing tagged "#ScheduledTask" and end every run by setting its check-in date to tomorrow. A heartbeat still due SHALL mean that run did not complete: the next resolution pass SHALL note it first in the briefing's decisions and the morning conversation SHALL say so in its first line. No external watcher SHALL be used to detect it.
+Each task SHALL own one never-archived Thing tagged "#ScheduledTask" and set its check-in date to tomorrow on every run: the overnight passes as their last step, the morning conversation before its first question, because the owner may never reply. A heartbeat still due SHALL mean that run did not complete: the next resolution pass SHALL note it first in the briefing's decisions and the morning conversation SHALL say so in its first line. No external watcher SHALL be used to detect it.
 
 #### Scenario: Learning pass did not run
 - GIVEN the "Learning pass" heartbeat is dated yesterday

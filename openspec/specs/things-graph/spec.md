@@ -97,6 +97,16 @@ Updating a Thing SHALL replace each field given with the value given and leave e
 - WHEN it is updated with tags ["#NeedsInput"]
 - THEN its tags are exactly ["#NeedsInput"]
 
+### Requirement: An update can refuse to overwrite a newer change
+
+An update MAY name the update time of the Thing it was based on. When the Thing has changed since, the update SHALL be refused, telling the caller to read the Thing again, and SHALL write nothing and journal nothing. An update that names no time SHALL be applied to the Thing as it stands.
+
+#### Scenario: Another session wrote in between
+- GIVEN a session read a Thing and another session then updated it
+- WHEN the first session updates it, naming the update time it read
+- THEN the update is refused
+- AND the other session's change is kept and no journal entry is written
+
 ### Requirement: A capture is dated and marked for discussion
 
 A Thing created without a check-in date SHALL be given tomorrow's date in Europe/London; a date passed explicitly SHALL be kept. A newly created Thing SHALL be tagged "#New", meaning not yet talked through with the owner.
