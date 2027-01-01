@@ -63,7 +63,7 @@ class FieldTooLarge(Refused):
 
 
 class InvalidEdge(Refused):
-    """Raised for an edge the read path would misread (#1696)."""
+    """Raised for an edge the read path would misread, or a tags write that would leave one (#1696, #1988)."""
 
 
 class PreferenceNotRecordable(Refused):
@@ -305,6 +305,29 @@ def check_evidence_source(thing_id: uuid.UUID, tags: Iterable[str]) -> None:
     internal = [tag for tag in tags if tag in _NOT_EVIDENCE_TAGS]
     if internal:
         raise InvalidEdge(f"Thing {thing_id} is tagged {', '.join(internal)} and cannot stand as evidence")
+
+
+def check_evidence_source_kept(
+    thing_id: uuid.UUID,
+    current_tags: Iterable[str],
+    new_tags: Iterable[str],
+    *,
+    is_evidence: bool,
+) -> None:
+    """Refuse turning standing evidence into one of Reli's own records (#1988).
+
+    Refusing on the write beats filtering on read because ``user_model`` drops a preference with no
+    evidence, so a read-side filter could hide a rejected preference and let it be derived again.
+    """
+    if not is_evidence:
+        return
+    current = set(current_tags)
+    added = list(dict.fromkeys(tag for tag in new_tags if tag in _NOT_EVIDENCE_TAGS and tag not in current))
+    if added:
+        raise InvalidEdge(
+            f"Thing {thing_id} stands as evidence and cannot be tagged {', '.join(added)}; "
+            "create a separate Thing for that record"
+        )
 
 
 # --- Preferences (#1410) ---------------------------------------------------------

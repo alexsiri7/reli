@@ -50,6 +50,7 @@ from .thing_rules import (
     capture_defaults,
     check_edge_shape,
     check_evidence_source,
+    check_evidence_source_kept,
     check_heartbeat_kept,
     check_rejection_edge_kept,
     check_rejection_kept,
@@ -257,6 +258,20 @@ def create_thing(
     return thing
 
 
+def _stands_as_evidence(session: Session, thing_id: uuid.UUID) -> bool:
+    return (
+        session.exec(
+            select(RelationshipRecord.id)
+            .where(
+                RelationshipRecord.source_thing_id == thing_id,
+                RelationshipRecord.relationship_type == RelationshipType.EVIDENCE_FOR,
+            )
+            .limit(1)
+        ).first()
+        is not None
+    )
+
+
 def update_thing(
     session: Session,
     *,
@@ -298,6 +313,8 @@ def update_thing(
             )
     check_heartbeat_kept(thing.id, thing.tags, tags, active, checkin_date, now=datetime.now(UTC))
     check_rejection_kept(thing.id, thing.tags, tags, thing.notes, notes)
+    if tags is not None:
+        check_evidence_source_kept(thing.id, thing.tags, tags, is_evidence=_stands_as_evidence(session, thing.id))
     before = _snapshot(thing)
 
     updates = {
@@ -426,8 +443,9 @@ def _check_edge(
                 "the edge would close a cycle"
             )
     if relationship_type is RelationshipType.EVIDENCE_FOR:
-        # A missing source is left to the foreign key, as for every other type.
-        source = session.get(ThingRecord, source_thing_id)
+        # A missing source is left to the foreign key, as for every other type. The shared lock
+        # makes a concurrent retag wait, or makes this check see it once it commits (#1988).
+        source = session.get(ThingRecord, source_thing_id, populate_existing=True, with_for_update={"read": True})
         if source is not None:
             check_evidence_source(source.id, source.tags)
 
