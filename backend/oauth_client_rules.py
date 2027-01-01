@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import secrets
 from collections.abc import Callable, Sequence
 from collections.abc import Set as AbstractSet
 from typing import Annotated, Literal, get_args
@@ -37,6 +36,8 @@ _GrantType = Literal["authorization_code", "refresh_token"]
 _ResponseType = Literal["code"]
 GRANT_TYPES: tuple[str, ...] = get_args(_GrantType)
 RESPONSE_TYPES: tuple[str, ...] = get_args(_ResponseType)
+# The one PKCE method this server supports (OAuth 2.1 / RFC 7636).
+CODE_CHALLENGE_METHOD = "S256"
 # The one scope there is: every token grants the whole graph, so any other name would promise a
 # narrower grant than the token carries.
 MCP_SCOPE = "mcp"
@@ -212,10 +213,10 @@ def validate_authorize_request(
     code_challenge: str,
 ) -> None:
     """Check the protocol parameters of ``GET /oauth/authorize`` before touching the database."""
-    if response_type != "code":
-        raise OAuthRuleError("Only response_type=code is supported")
-    if code_challenge_method != "S256":
-        raise OAuthRuleError("Only code_challenge_method=S256 is supported")
+    if response_type not in RESPONSE_TYPES:
+        raise OAuthRuleError(f"Only response_type={', '.join(RESPONSE_TYPES)} is supported")
+    if code_challenge_method != CODE_CHALLENGE_METHOD:
+        raise OAuthRuleError(f"Only code_challenge_method={CODE_CHALLENGE_METHOD} is supported")
     if not is_supported_scope(scope):
         raise OAuthRuleError(f"invalid_scope: only scope={MCP_SCOPE} is supported")
     if not redirect_uri:
@@ -259,9 +260,9 @@ def s256_challenge(verifier: str) -> str:
 
 def verify_pkce(*, code_challenge: str, code_challenge_method: str, code_verifier: str) -> None:
     """Verify *code_verifier* against a stored PKCE challenge, failing closed on non-S256 methods."""
-    if code_challenge_method != "S256":
+    if code_challenge_method != CODE_CHALLENGE_METHOD:
         raise OAuthRuleError("Unsupported code_challenge_method: re-authorise the connector")
     if not code_verifier:
         raise OAuthRuleError("code_verifier is required")
-    if not secrets.compare_digest(s256_challenge(code_verifier), code_challenge):
+    if s256_challenge(code_verifier) != code_challenge:
         raise OAuthRuleError("PKCE verification failed: re-authorise the connector")

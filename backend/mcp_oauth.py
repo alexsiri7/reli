@@ -47,6 +47,7 @@ from sqlmodel import Session
 from . import auth, google_login
 from .config import settings
 from .oauth_client_rules import (
+    CODE_CHALLENGE_METHOD,
     GRANT_TYPES,
     MAX_PARAM_LENGTH,
     MCP_SCOPE,
@@ -184,7 +185,7 @@ def authorization_server_metadata() -> JSONResponse:
             "registration_endpoint": f"{base}/oauth/register",
             "response_types_supported": list(RESPONSE_TYPES),
             "grant_types_supported": list(GRANT_TYPES),
-            "code_challenge_methods_supported": ["S256"],
+            "code_challenge_methods_supported": [CODE_CHALLENGE_METHOD],
             "token_endpoint_auth_methods_supported": list(TOKEN_ENDPOINT_AUTH_METHODS),
             "scopes_supported": [MCP_SCOPE],
         }
@@ -308,9 +309,9 @@ def oauth_authorize(
     redirect_uri: Annotated[str, Query(max_length=MAX_PARAM_LENGTH)] = "",
     state: Annotated[str, Query(max_length=MAX_PARAM_LENGTH)] = "",
     code_challenge: Annotated[str, Query(max_length=MAX_PARAM_LENGTH)] = "",
-    code_challenge_method: Annotated[str, Query(max_length=MAX_PARAM_LENGTH)] = "S256",
+    code_challenge_method: Annotated[str, Query(max_length=MAX_PARAM_LENGTH)] = CODE_CHALLENGE_METHOD,
     scope: Annotated[str, Query(max_length=MAX_PARAM_LENGTH)] = MCP_SCOPE,
-    response_type: Annotated[str, Query(max_length=MAX_PARAM_LENGTH)] = "code",
+    response_type: Annotated[str, Query(max_length=MAX_PARAM_LENGTH)] = RESPONSE_TYPES[0],
 ) -> HTMLResponse:
     """Take the client's request, remember it, and show a consent page naming it before Google.
 

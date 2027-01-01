@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from backend import auth
+from backend.mcp_oauth import _delivered_location as _deliver
 from backend.oauth_client_rules import (
     MAX_PARAM_LENGTH,
     OAuthRuleError,
@@ -27,10 +27,6 @@ from backend.oauth_client_rules import (
 from backend.tests.test_architecture import BACKEND
 
 CLIENT_REDIRECT = "https://client.example.test/callback"
-
-
-def _deliver(uri: str) -> str:
-    return auth.client_redirect(uri, "").headers["location"]
 
 
 def test_the_rules_module_imports_only_stdlib_and_pydantic_and_never_logs_or_raises_http():
@@ -502,6 +498,25 @@ def test_verify_pkce_refuses_wrong_verifier():
             code_challenge=s256_challenge("the-right-verifier"),
             code_challenge_method="S256",
             code_verifier="the-wrong-verifier",
+        )
+
+    assert raised.value.detail == "PKCE verification failed: re-authorise the connector"
+
+
+def test_verify_pkce_refuses_non_ascii_stored_challenge():
+    validate_authorize_request(
+        response_type="code",
+        code_challenge_method="S256",
+        scope="mcp",
+        redirect_uri=CLIENT_REDIRECT,
+        code_challenge="é",
+    )
+
+    with pytest.raises(OAuthRuleError) as raised:
+        verify_pkce(
+            code_challenge="é",
+            code_challenge_method="S256",
+            code_verifier="the-verifier",
         )
 
     assert raised.value.detail == "PKCE verification failed: re-authorise the connector"
