@@ -131,7 +131,9 @@ def _register(
     return response.json()
 
 
-def _seed_code(session, client_id, verifier, code="auth-code", redirect_uri=CLIENT_REDIRECT):
+def _seed_code(
+    session, client_id, verifier, code="auth-code", redirect_uri=CLIENT_REDIRECT, code_challenge_method="S256"
+):
     cleanup_and_store(
         session,
         mcp_auth_codes,
@@ -140,7 +142,7 @@ def _seed_code(session, client_id, verifier, code="auth-code", redirect_uri=CLIE
             "subject": "1234567890",
             "email": "owner@example.com",
             "code_challenge": s256_challenge(verifier),
-            "code_challenge_method": "S256",
+            "code_challenge_method": code_challenge_method,
             "redirect_uri": redirect_uri,
             "client_id": client_id,
             "scope": "mcp",
@@ -1350,6 +1352,24 @@ def test_a_wrong_verifier_fails_pkce(client, session):
     assert response.status_code == 400
     assert response.json()["error"] == "invalid_grant"
     assert "PKCE" in response.json()["error_description"]
+
+
+@pytest.mark.parametrize(
+    ("method", "verifier"),
+    [("plain", "verifier"), ("", ""), ("s256", "verifier")],
+    ids=["plain", "empty", "lowercase"],
+)
+def test_a_code_with_non_s256_challenge_method_is_refused(client, session, method, verifier):
+    """PKCE fails closed: a stored code whose method is not S256 is refused and burned."""
+    registered = _register(client)
+    code = _seed_code(session, registered["client_id"], "verifier", code_challenge_method=method)
+
+    response = _token(client, code=code, client_id=registered["client_id"], code_verifier=verifier)
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_grant"
+    assert cleanup_and_get(session, mcp_auth_codes, code) is None
+    assert session.exec(select(func.count()).select_from(McpRefreshTokenRecord)).one() == 0
 
 
 def test_a_code_is_bound_to_the_client_it_was_minted_for(client, session):
