@@ -29,6 +29,11 @@ Evidence SHALL NOT be a Thing tagged "#User", "#Preference", "#ScheduledTask", "
 - WHEN another preference is recorded citing it as evidence
 - THEN the request is refused and nothing is written
 
+#### Scenario: Evidence cannot become one of Reli's own records
+- GIVEN a Thing standing as evidence for a preference, rejected or not
+- WHEN any session writes that Thing's tags adding "#Habit"
+- THEN the write is refused, nothing is journalled and the preference keeps its evidence
+
 ### Requirement: Strength is a count, not a score
 
 A preference's strength SHALL be the number of distinct Things supporting it. No confidence value, decay or score SHALL exist anywhere in the model. Adding the same evidence twice SHALL change nothing.

@@ -13,6 +13,7 @@ from sqlmodel import Session
 
 from backend import service
 from backend.db_models import (
+    HABIT_TAG,
     INTERNAL_TAGS,
     NEW_TAG,
     OBSERVATION_TAG,
@@ -28,6 +29,7 @@ from backend.queries import tree_level, user_model
 from backend.service import (
     DuplicateRelationship,
     FieldTooLarge,
+    InvalidEdge,
     RejectionProtected,
     StaleWrite,
     ThingNotFound,
@@ -762,6 +764,76 @@ def test_unrelate_allows_other_edges_on_rejected_preference_and_edges_on_live_pr
     assert [found.thing.id for found in user_model(session, scope="scheduling", include_rejected=True)] == [rejected.id]
 
 
+@pytest.mark.parametrize("rejected", [False, True])
+def test_standing_evidence_cannot_be_retagged_as_relis_own_record(session, rejected):
+    """#1988: retagging an evidence source as Reli's own record is refused, keeping live and rejected preferences."""
+    evidence = create_thing(session, actor=Actor.CLAUDE_INTERACTIVE, title="rewrote title shorter")
+    preference = record_preference(
+        session,
+        actor=Actor.CLAUDE_SCHEDULED,
+        title="Prefers short titles",
+        scope="capture",
+        evidence_ids=[evidence.id],
+    )
+    if rejected:
+        reject_preference(session, actor=Actor.USER, preference_id=preference.id)
+    original_tags = list(evidence.tags)
+    before = _journal_count(session)
+
+    with pytest.raises(InvalidEdge, match=HABIT_TAG):
+        update_thing(session, actor=Actor.CLAUDE_INTERACTIVE, thing_id=evidence.id, tags=[HABIT_TAG])
+    session.rollback()
+
+    session.refresh(evidence)
+    assert evidence.tags == original_tags
+    assert _journal_count(session) == before
+    (found,) = user_model(session, scope="capture", include_rejected=True)
+    assert found.thing.id == preference.id
+    assert [item.id for item in found.evidence] == [evidence.id]
+
+    updated = update_thing(
+        session,
+        actor=Actor.CLAUDE_INTERACTIVE,
+        thing_id=evidence.id,
+        tags=[OBSERVATION_TAG, "#Kept"],
+    )
+    assert updated.tags == [OBSERVATION_TAG, "#Kept"]
+
+
+def test_non_evidence_things_can_still_be_retagged_as_relis_own_record(session):
+    """#1988: the retag refusal applies only to Things that are sources of an EvidenceFor edge."""
+    evidence = create_thing(session, actor=Actor.CLAUDE_INTERACTIVE, title="rewrote title shorter")
+    preference = record_preference(
+        session,
+        actor=Actor.CLAUDE_SCHEDULED,
+        title="Prefers short titles",
+        scope="capture",
+        evidence_ids=[evidence.id],
+    )
+    unrelated = create_thing(session, actor=Actor.CLAUDE_INTERACTIVE, title="standalone note")
+    linked = create_thing(session, actor=Actor.CLAUDE_INTERACTIVE, title="linked note")
+    relate(
+        session,
+        actor=Actor.CLAUDE_INTERACTIVE,
+        source_thing_id=linked.id,
+        target_thing_id=preference.id,
+        relationship_type=RelationshipType.RELATED_TO,
+    )
+
+    updated_unrelated = update_thing(session, actor=Actor.CLAUDE_INTERACTIVE, thing_id=unrelated.id, tags=[HABIT_TAG])
+    updated_linked = update_thing(session, actor=Actor.CLAUDE_INTERACTIVE, thing_id=linked.id, tags=[HABIT_TAG])
+    updated_preference = update_thing(
+        session,
+        actor=Actor.CLAUDE_INTERACTIVE,
+        thing_id=preference.id,
+        tags=[*preference.tags, HABIT_TAG],
+    )
+
+    assert updated_unrelated.tags == [HABIT_TAG]
+    assert updated_linked.tags == [HABIT_TAG]
+    assert HABIT_TAG in updated_preference.tags
+
+
 def test_a_concurrent_tag_write_survives_a_rejection(session):
     """#1705: the rejection extends the tags as they stand when it writes, not as it first read them."""
     from backend.db_engine import get_engine
@@ -823,6 +895,84 @@ def test_unrelate_waits_for_a_concurrent_rejection_and_is_refused(session):
     (found,) = user_model(session, scope="scheduling", include_rejected=True)
     assert found.thing.id == preference.id
     assert [item.id for item in found.evidence] == [evidence.id]
+
+
+def test_relate_evidence_waits_for_a_concurrent_retag_and_is_refused(session):
+    """#1988: _check_edge takes a shared lock on the source so an overlapping retag blocks and refuses it."""
+    from backend.db_engine import get_engine
+
+    source = create_thing(session, actor=Actor.CLAUDE_INTERACTIVE, title="observed moment")
+    target = create_thing(session, actor=Actor.CLAUDE_INTERACTIVE, title="preference candidate")
+    before = _journal_count(session)
+    session.commit()
+    session.execute(
+        text("UPDATE things SET tags = CAST(:tags AS jsonb) WHERE id = :id"),
+        {"id": source.id, "tags": json.dumps([HABIT_TAG])},
+    )
+
+    outcome: list[BaseException | None] = []
+
+    def attach_evidence() -> None:
+        with Session(get_engine()) as racer:
+            # SQLAlchemy's identity map holds clean objects weakly; keep a strong reference so
+            # populate_existing=True is what refreshes the stale copy after the retag commits.
+            stale = racer.get(ThingRecord, source.id)
+            assert stale is not None
+            try:
+                relate(
+                    racer,
+                    actor=Actor.CLAUDE_INTERACTIVE,
+                    source_thing_id=source.id,
+                    target_thing_id=target.id,
+                    relationship_type=RelationshipType.EVIDENCE_FOR,
+                )
+            except BaseException as exc:
+                outcome.append(exc)
+            else:
+                outcome.append(None)
+            assert stale.id == source.id
+
+    _race_against_open_transaction(session, attach_evidence)
+
+    assert len(outcome) == 1 and isinstance(outcome[0], InvalidEdge), outcome
+    assert _journal_count(session) == before
+
+
+def test_update_thing_waits_for_a_concurrent_evidence_edge_and_is_refused(session):
+    """#1988: update_thing waits for a concurrent EvidenceFor write's shared lock and sees the committed edge."""
+    from backend.db_engine import get_engine
+
+    source = create_thing(session, actor=Actor.CLAUDE_INTERACTIVE, title="observed moment")
+    target = create_thing(session, actor=Actor.CLAUDE_INTERACTIVE, title="preference candidate")
+    original_tags = list(source.tags)
+    before = _journal_count(session)
+    session.commit()
+    service._insert_relationship(
+        session,
+        actor=Actor.CLAUDE_INTERACTIVE,
+        source_thing_id=source.id,
+        target_thing_id=target.id,
+        relationship_type=RelationshipType.EVIDENCE_FOR,
+    )
+
+    outcome: list[BaseException | None] = []
+
+    def retag_source() -> None:
+        with Session(get_engine()) as racer:
+            try:
+                update_thing(racer, actor=Actor.CLAUDE_INTERACTIVE, thing_id=source.id, tags=[HABIT_TAG])
+            except BaseException as exc:
+                outcome.append(exc)
+            else:
+                outcome.append(None)
+
+    _race_against_open_transaction(session, retag_source)
+
+    assert len(outcome) == 1 and isinstance(outcome[0], InvalidEdge), outcome
+    session.refresh(source)
+    assert source.tags == original_tags
+    # Only the committed EvidenceFor edge is journalled; the refused update writes nothing.
+    assert _journal_count(session) == before + 1
 
 
 def test_an_update_waits_for_a_concurrent_write_and_journals_what_it_found(session):

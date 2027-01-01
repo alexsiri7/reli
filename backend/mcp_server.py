@@ -249,7 +249,9 @@ def update_thing(
 
     Archiving is not done here — use archive_thing, so there is one journalled way to retire a
     Thing. A tags write that drops #ScheduledTask from a heartbeat is refused. On a rejected
-    preference, dropping #Rejected or #Preference, or changing notes["scope"], is refused.
+    preference, dropping #Rejected or #Preference, or changing notes["scope"], is refused. A Thing
+    that is the source of an EvidenceFor edge cannot be given #User, #Preference, #ScheduledTask,
+    #Briefing, #Habit or #ImprovementLoop.
 
     Args:
         actor: 'claude_interactive' or 'claude_scheduled'. Required.

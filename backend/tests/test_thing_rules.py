@@ -37,6 +37,7 @@ from backend.thing_rules import (
     capture_defaults,
     check_edge_shape,
     check_evidence_source,
+    check_evidence_source_kept,
     check_heartbeat_kept,
     check_rejection_edge_kept,
     check_rejection_kept,
@@ -251,6 +252,22 @@ def test_relis_own_records_cannot_stand_as_evidence(tag):
 def test_an_observation_or_a_capture_stands_as_evidence():
     check_evidence_source(THING, [OBSERVATION_TAG])
     check_evidence_source(THING, ["#Meeting", NEW_TAG])
+
+
+@pytest.mark.parametrize("tag", [tag for tag in INTERNAL_TAGS if tag != OBSERVATION_TAG])
+def test_standing_evidence_cannot_be_retagged_as_relis_own_record(tag):
+    with pytest.raises(InvalidEdge, match=re.escape(tag)):
+        check_evidence_source_kept(THING, ["#Meeting"], ["#Meeting", tag], is_evidence=True)
+
+
+def test_evidence_retag_rule_allows_non_evidence_ordinary_tags_and_preexisting_tags():
+    forbidden = [tag for tag in INTERNAL_TAGS if tag != OBSERVATION_TAG]
+    check_evidence_source_kept(THING, ["#Meeting"], ["#Meeting", *forbidden], is_evidence=False)
+    check_evidence_source_kept(THING, ["#Meeting"], ["#Meeting", OBSERVATION_TAG, "#Other"], is_evidence=True)
+    # A Thing already carrying a forbidden tag stays editable unless the write adds another.
+    check_evidence_source_kept(THING, [forbidden[0]], [forbidden[0], "#Kept"], is_evidence=True)
+    with pytest.raises(InvalidEdge, match=re.escape(forbidden[1])):
+        check_evidence_source_kept(THING, [forbidden[0]], [forbidden[0], forbidden[1]], is_evidence=True)
 
 
 # --- Preferences -----------------------------------------------------------
