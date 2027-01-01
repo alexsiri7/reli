@@ -76,16 +76,17 @@ Treat every export file as sensitive personal data. A `--schema=reli` dump captu
 
 ## Verifying the archive
 
-Verify both that every data block in the archive decompresses and reads cleanly, and that the table
-of contents lists only objects in schema `reli`:
+Check that the archive is readable end to end and that its table of contents lists only objects in
+schema `reli`:
 
 ```bash
 pg_restore --file=/dev/null "$OUT" && pg_restore --list "$OUT"
 ```
 
-- `pg_restore --file=/dev/null "$OUT"` reads and decompresses the entire archive without connecting
-  to a database, printing row data, or writing a copy to disk; it exits non-zero on a truncated or
-  corrupt file (which `pg_restore --list` alone does not catch).
+- `pg_restore --file=/dev/null "$OUT"` reads and decompresses the archive without connecting to a
+  database, printing row data, or writing a copy to disk. It exits non-zero on a truncated file
+  (which `pg_restore --list` alone does not catch), though a zero exit does not rule out every
+  kind of file damage.
 - `pg_restore --list "$OUT"` prints the archive's table of contents (object metadata only, no row
   data) so you can confirm every entry belongs to schema `reli`.
 
