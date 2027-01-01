@@ -14,6 +14,7 @@ from the graph, not graph state, so it is not journalled.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
@@ -27,6 +28,8 @@ from . import embeddings, queries
 from .db_models import ThingRecord
 from .search_ranking import Candidate, PendingEmbedding, plan_embeddings, rank, truncate_text
 
+logger = logging.getLogger(__name__)
+
 MAX_SEARCH_LIMIT = 50
 
 
@@ -38,7 +41,7 @@ class Found(NamedTuple):
 
 
 class SearchResult(NamedTuple):
-    """What a search found, whether meaning was used, and how many Things fell back to words alone."""
+    """What a search found, whether meaning was used, and how many Things were matched by words alone."""
 
     found: list[Found]
     by_meaning: bool
@@ -90,6 +93,7 @@ def _embed_batch(session: Session, batch: Sequence[PendingEmbedding]) -> dict[uu
     except embeddings.EmbeddingRefused:
         if len(batch) == 1:
             _refused.add(batch[0].digest)
+            logger.warning("embedding service refused Thing %s; matching by words only", batch[0].thing_id)
             return {}
         half = len(batch) // 2
         return _embed_batch(session, batch[:half]) | _embed_batch(session, batch[half:])

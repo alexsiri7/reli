@@ -6,6 +6,7 @@ changes, Reli's own records are sent only when a search asks for them — and th
 """
 
 import asyncio
+import logging
 import uuid
 
 import pytest
@@ -189,7 +190,7 @@ def _refuse_containing(monkeypatch, fake_embedder, word: str) -> list[list[str]]
     return sent
 
 
-def test_a_refused_text_costs_only_its_own_thing_its_meaning(tools, fake_embedder, monkeypatch):
+def test_a_refused_text_costs_only_its_own_thing_its_meaning(tools, fake_embedder, monkeypatch, caplog):
     monkeypatch.setattr(embeddings, "BATCH_SIZE", 3)
     good_titles = [f"creatures learn {i}" for i in range(5)]
     create_thing(actor="claude_interactive", title=good_titles[0])
@@ -198,11 +199,14 @@ def test_a_refused_text_costs_only_its_own_thing_its_meaning(tools, fake_embedde
         create_thing(actor="claude_interactive", title=title)
 
     sent = _refuse_containing(monkeypatch, fake_embedder, "forbidden")
-    found = search_things(query="characters adapt")
+    with caplog.at_level(logging.DEBUG):
+        found = search_things(query="characters adapt")
 
     assert found["by_meaning"] is True
     assert found["words_only"] == 1
     assert set(_titles(found)) == set(good_titles)
+    assert bad["id"] in caplog.text
+    assert "forbidden flat" not in caplog.text
 
     sent.clear()
     by_word = search_things(query="flat")
