@@ -283,18 +283,36 @@ def _served_as_the_image():
         shutil.rmtree(sock_dir, ignore_errors=True)
 
 
-def test_the_access_log_carries_no_query_string():
-    """#1713: Google delivers ``code`` and ``state`` on the callback's URL, and uvicorn's access log
-    writes the request target of every request. Served as the image serves it, so the line under
-    test is the one uvicorn really writes after its own logging setup. The filter does not look at
-    which route answered."""
+def test_the_access_log_carries_no_client_address_or_query_string(monkeypatch):
+    """#1713, #1987: Google delivers ``code`` and ``state`` on the callback's URL, and uvicorn's
+    access log writes both the client address and the request target of every request — including
+    WebSocket upgrades, which log to ``uvicorn.error`` unless ``--ws none`` disables them. Served
+    as the image serves it, with ``FORWARDED_ALLOW_IPS=*`` so uvicorn resolves a real client
+    address over the Unix socket."""
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "*")
     with _served_as_the_image() as (http_client, log):
-        response = http_client.get("/healthz", params={"code": "c0de-secret", "state": "st4te-secret"})
+        response = http_client.get(
+            "/healthz",
+            params={"code": "c0de-secret", "state": "st4te-secret"},
+            headers={"X-Forwarded-For": "203.0.113.42"},
+        )
+        upgrade = http_client.get(
+            "/healthz",
+            params={"code": "ws-c0de-secret", "state": "ws-st4te-secret"},
+            headers={
+                "X-Forwarded-For": "198.51.100.7",
+                "Connection": "Upgrade",
+                "Upgrade": "websocket",
+                "Sec-WebSocket-Version": "13",
+                "Sec-WebSocket-Key": "MDEyMzQ1Njc4OWFiY2RlZg==",
+            },
+        )
 
     assert response.status_code == 200
-    assert log[0].count('"GET /healthz HTTP/1.1" 200') == 2
-    assert "c0de-secret" not in log[0]
-    assert "st4te-secret" not in log[0]
+    assert upgrade.status_code == 200
+    for leaked in ("203.0.113.42", "198.51.100.7", "c0de-secret", "st4te-secret", "ws-c0de-secret", "ws-st4te-secret"):
+        assert leaked not in log[0]
+    assert log[0].count('- - "GET /healthz HTTP/1.1" 200') == 3
 
 
 def test_the_image_names_no_server_software():
