@@ -21,6 +21,7 @@ data/
 LICENSE
 .dockerignore
 docker-compose*.yml
+backend/tests/
 # The legacy data stores and exports .gitignore keeps out of the repository, at any depth, so a
 # build from a working tree that still holds them cannot copy them in with backend/.
 **/legacy/

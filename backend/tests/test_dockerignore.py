@@ -1,15 +1,23 @@
-"""The Docker build context keeps out every legacy data store ``.gitignore`` keeps out (#1706).
+"""What the Docker build context must keep out (#1706, #1994).
 
-``COPY backend/ ./backend/`` takes whatever the working tree holds, so a legacy store or export
-``.gitignore`` hides from the repository reaches the image unless ``.dockerignore`` hides it too.
-The two lists are kept in step here: a pattern added to ``.gitignore``'s legacy-data blocks fails
-this test until ``.dockerignore`` carries it as well.
+``COPY backend/ ./backend/`` takes whatever the working tree holds, so anything ``.dockerignore``
+does not exclude reaches the image. This covers both the legacy data stores and exports
+``.gitignore`` hides from the repository (kept in step with ``.gitignore``'s legacy-data blocks)
+and ``backend/tests/``, which is not needed at runtime.
 """
 
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LEGACY_BLOCK_HEADERS = ("# Legacy data", "# Graph exports and database dumps")
+
+
+def _dockerignore_rules() -> list[str]:
+    return [
+        line.strip()
+        for line in (REPO_ROOT / ".dockerignore").read_text().splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
 
 
 def _legacy_gitignore_patterns() -> list[str]:
@@ -36,6 +44,13 @@ def _at_any_depth(gitignore_pattern: str) -> str:
 
 
 def test_dockerignore_excludes_every_legacy_pattern_at_any_depth():
-    dockerignore = set((REPO_ROOT / ".dockerignore").read_text().splitlines())
+    dockerignore = set(_dockerignore_rules())
     missing = [p for p in _legacy_gitignore_patterns() if _at_any_depth(p) not in dockerignore]
     assert not missing, f".dockerignore does not exclude {missing} at any depth"
+
+
+def test_dockerignore_excludes_backend_tests():
+    """``COPY backend/ ./backend/`` must not ship the test suite in the image (#1994)."""
+    assert {"backend/tests/", "backend/tests"} & set(_dockerignore_rules()), (
+        ".dockerignore does not exclude backend/tests/"
+    )
