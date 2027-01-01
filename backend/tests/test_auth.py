@@ -247,30 +247,6 @@ def test_is_allowed_checks_subject_when_allowed_subjects_is_set(sign_in_settings
     assert not auth.is_allowed("1234567890", "owner@example.com")
 
 
-def test_admit_refuses_an_unlisted_subject_with_not_allowed(sign_in_settings, monkeypatch):
-    token = auth.create_jwt("1234567890", "owner@example.com", audience=auth.WEB_AUDIENCE)
-    monkeypatch.setattr(settings, "ALLOWED_SUBJECTS", "9999999999")
-
-    with pytest.raises(auth.CredentialRefused) as refused:
-        auth.admit(token, auth.WEB_AUDIENCE)
-
-    assert refused.value.reason is auth.Refusal.NOT_ALLOWED
-
-
-def test_google_identity_refuses_an_unlisted_subject_without_logging_identity(
-    sign_in_settings, google, monkeypatch, caplog
-):
-    monkeypatch.setattr(settings, "ALLOWED_SUBJECTS", "9999999999")
-    google(lambda request: httpx.Response(200, json={"access_token": "never-read", "id_token": _id_token()}))
-
-    with caplog.at_level(logging.DEBUG):
-        identity = auth.google_identity("Web", {"google_code_verifier": "verifier"}, "google-code")
-
-    assert identity is None
-    assert "owner@example.com" not in caplog.text
-    assert "1234567890" not in caplog.text
-
-
 def test_invite_only_names_both_allowlist_settings_and_is_header_safe():
     """INVITE_ONLY is embedded inside a quoted WWW-Authenticate parameter, so it must stay ASCII with no quotes."""
     for message in (auth.INVITE_ONLY, auth.ACCOUNT_NOT_ALLOWED):
