@@ -3,7 +3,8 @@
 The Things a search covers come from :func:`backend.queries.search_scope`. Each is scored by
 meaning — the cosine of its embedding and the query's — and by words, the share of the query's
 english lexemes its text holds. Without the embedding service the score is the words alone, and the
-answer says so.
+answer says so. A text the service refuses is set aside until it changes or the process restarts;
+every other Thing keeps its meaning and the answer counts how many were matched by words alone.
 
 A Thing is embedded by the first search that covers it, and again only when the text sent changes,
 so saving never waits on the embedding service and existing Things are embedded in batches by the
@@ -37,10 +38,11 @@ class Found(NamedTuple):
 
 
 class SearchResult(NamedTuple):
-    """What a search found, and whether meaning was used or the words alone decided."""
+    """What a search found, whether meaning was used, and how many Things fell back to words alone."""
 
     found: list[Found]
     by_meaning: bool
+    words_only: int
 
 
 _LEXEMES = text(
@@ -77,14 +79,34 @@ def _lexemes(session: Session, texts: Sequence[str]) -> list[frozenset[str]]:
     return [frozenset(row) for row in rows]
 
 
+# Digests of texts the service refused, held for the life of the process so a restart or an edit
+# retries them.
+_refused: set[str] = set()
+
+
+def _embed_batch(session: Session, batch: Sequence[PendingEmbedding]) -> dict[uuid.UUID, list[float]]:
+    try:
+        got = embeddings.embed([item.text for item in batch])
+    except embeddings.EmbeddingRefused:
+        if len(batch) == 1:
+            _refused.add(batch[0].digest)
+            return {}
+        half = len(batch) // 2
+        return _embed_batch(session, batch[:half]) | _embed_batch(session, batch[half:])
+    _store(session, batch, got)
+    return dict(zip((item.thing_id for item in batch), got, strict=True))
+
+
 def _vectors(
     session: Session, query: str, texts: Mapping[uuid.UUID, str]
 ) -> tuple[list[float], dict[uuid.UUID, list[float]]] | None:
     """The query's vector and every Thing's with text, embedding what is missing or out of date.
 
     Each batch is stored and committed before the next is sent, so a failure part-way keeps what
-    was already embedded and the next search carries on from there. ``None`` when the embedding
-    service gave nothing usable, so the caller falls back to words for the whole answer.
+    was already embedded and the next search carries on from there. A refused batch is split in half
+    until each refused text stands alone, its digest is held in ``_refused``, and the rest are
+    embedded normally. ``None`` when the embedding service gave nothing usable or no Thing in scope
+    has a vector, so the caller falls back to words for the whole answer.
     """
     stored = {
         row.thing_id: (row.digest, list(row.embedding))
@@ -97,18 +119,18 @@ def _vectors(
         max_bytes=embeddings.MAX_INPUT_BYTES,
     )
     vectors = {thing_id: stored[thing_id][1] for thing_id in plan.reusable}
+    pending = [item for item in plan.pending if item.digest not in _refused]
+    if not vectors and not pending:
+        return None
 
     try:
         [query_vector] = embeddings.embed([truncate_text(query, embeddings.MAX_INPUT_BYTES)])
-        for start in range(0, len(plan.pending), embeddings.BATCH_SIZE):
-            batch = plan.pending[start : start + embeddings.BATCH_SIZE]
-            got = embeddings.embed([item.text for item in batch])
-            _store(session, batch, got)
-            vectors.update(zip((item.thing_id for item in batch), got, strict=True))
+        for start in range(0, len(pending), embeddings.BATCH_SIZE):
+            vectors |= _embed_batch(session, pending[start : start + embeddings.BATCH_SIZE])
     except embeddings.EmbeddingUnavailable:
         return None
 
-    return query_vector, vectors
+    return (query_vector, vectors) if vectors else None
 
 
 def _store(session: Session, batch: Sequence[PendingEmbedding], vectors: Sequence[list[float]]) -> None:
@@ -146,7 +168,7 @@ def search_things(
 
     things = queries.search_scope(session, tags=tags, match=match, active=active)
     if not things:
-        return SearchResult(found=[], by_meaning=False)
+        return SearchResult(found=[], by_meaning=False, words_only=0)
 
     # Read before _vectors commits: a commit expires every loaded Thing.
     texts = {thing.id: search_text(thing) for thing in things}
@@ -165,4 +187,5 @@ def search_things(
     return SearchResult(
         found=[Found(thing=session.get_one(ThingRecord, item.thing_id), score=item.score) for item in ranked],
         by_meaning=meaning is not None,
+        words_only=len(things) - len(vectors),
     )

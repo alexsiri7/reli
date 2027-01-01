@@ -466,14 +466,17 @@ def search_things(
         limit: How many to return at most, 1 to 50.
 
     Returns:
-        ``result``, each Thing with its ``score``, and ``by_meaning``: false when the embedding
-        service was unavailable and the answer is by words alone.
+        ``result``, each Thing with its ``score``; ``by_meaning``, false when the embedding service
+        was unavailable and the answer is by words alone; and ``words_only``, how many of the
+        Things searched were matched by words alone, because the embedding service refused their
+        text or was unavailable.
     """
     with _session() as session:
         found = search.search_things(session, query=query, tags=tags, match=match, active=active, limit=limit)
         return {
             "result": [{"thing": _thing_dict(f.thing), "score": f.score} for f in found.found],
             "by_meaning": found.by_meaning,
+            "words_only": found.words_only,
         }
 
 

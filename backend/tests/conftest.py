@@ -90,10 +90,11 @@ class FakeEmbedder:
 
 @pytest.fixture(autouse=True)
 def fake_embedder(monkeypatch) -> FakeEmbedder:
-    from backend import embeddings
+    from backend import embeddings, search
 
     fake = FakeEmbedder()
     monkeypatch.setattr(embeddings, "embed", fake)
+    monkeypatch.setattr(search, "_refused", set())
     return fake
 
 

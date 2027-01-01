@@ -14,7 +14,7 @@ import pytest
 
 from backend import embeddings
 from backend.config import settings
-from backend.embeddings import EmbeddingUnavailable, embed
+from backend.embeddings import EmbeddingRefused, EmbeddingUnavailable, embed
 
 KEY = "requesty-key-that-must-never-be-logged"
 SECRET_TEXT = "the text of a Thing that must never be logged"
@@ -75,17 +75,30 @@ def _timeout(request):
 @pytest.mark.parametrize(
     "handler",
     [
+        lambda request: httpx.Response(402, json={"error": SECRET_TEXT}),
         lambda request: httpx.Response(503, json={"error": SECRET_TEXT}),
         _timeout,
         lambda request: httpx.Response(200, content=b"not json"),
         lambda request: httpx.Response(200, json={"data": []}),
     ],
-    ids=["unavailable", "timeout", "not-json", "wrong-count"],
+    ids=["spend-limit", "unavailable", "timeout", "not-json", "wrong-count"],
 )
 def test_a_failed_call_is_unavailable_and_logs_neither_the_key_nor_the_text(transport, caplog, handler):
     transport(handler)
 
-    with caplog.at_level(logging.DEBUG), pytest.raises(EmbeddingUnavailable):
+    with caplog.at_level(logging.DEBUG), pytest.raises(EmbeddingUnavailable) as exc_info:
+        embed([SECRET_TEXT])
+
+    assert not isinstance(exc_info.value, EmbeddingRefused)
+    assert caplog.records
+    assert KEY not in caplog.text
+    assert SECRET_TEXT not in caplog.text
+
+
+def test_a_400_is_a_refusal_and_logs_neither_the_key_nor_the_text(transport, caplog):
+    transport(lambda request: httpx.Response(400, json={"error": SECRET_TEXT}))
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(EmbeddingRefused):
         embed([SECRET_TEXT])
 
     assert caplog.records

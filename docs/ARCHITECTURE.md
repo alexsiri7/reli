@@ -106,7 +106,9 @@ the first search that covers it and again only when that text changes; the vecto
 `search_embeddings`, search bookkeeping that is not graph state and is not journalled. Saving never
 reaches the embedding service. `backend/embeddings.py` is the only module that reaches a model —
 `text-embedding-3-small` through Requesty, vectors only — and when it is unavailable, or
-`REQUESTY_API_KEY` is unset, the search answers by words and says so with `by_meaning` false.
+`REQUESTY_API_KEY` is unset, the search answers by words and says so with `by_meaning` false. A
+text the service refuses is set aside in process memory until it changes or the process restarts;
+its Thing is matched by words and counted in `words_only`, while the rest keep their meaning.
 
 ## 5. The user model
 

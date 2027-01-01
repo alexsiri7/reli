@@ -39,6 +39,10 @@ class EmbeddingUnavailable(RuntimeError):
     """No vectors this time: the key is unset or the service did not answer usably."""
 
 
+class EmbeddingRefused(EmbeddingUnavailable):
+    """The service answered 400: it will not take these texts, however often they are sent."""
+
+
 def _http_client() -> httpx.Client:
     """The single place an ``httpx.Client`` is built, so tests have one transport to replace.
 
@@ -62,8 +66,9 @@ def embed(texts: Sequence[str]) -> list[list[float]]:
     """One unit vector per text, in the order given, so cosine similarity is a dot product.
 
     Raises:
-        EmbeddingUnavailable: no key is set (and no request was made), or the service failed,
-            refused, or answered with something other than one vector per text.
+        EmbeddingRefused: the service answered HTTP 400 and will not take these texts.
+        EmbeddingUnavailable: no key is set (and no request was made), or the service failed
+            or answered with something other than one vector per text.
     """
     if not texts:
         return []
@@ -80,6 +85,9 @@ def embed(texts: Sequence[str]) -> list[list[float]]:
     except httpx.HTTPError as error:
         raise _unavailable(type(error).__name__) from None
 
+    if response.status_code == 400:
+        logger.warning("embedding service refused the request: HTTP 400")
+        raise EmbeddingRefused("HTTP 400")
     if response.status_code >= 400:
         raise _unavailable(f"HTTP {response.status_code}")
 
