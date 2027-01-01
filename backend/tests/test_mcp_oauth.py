@@ -286,6 +286,10 @@ def test_a_client_name_cannot_forge_a_second_log_line(client, caplog):
         ("redirect_uris", ["http://evil.com/" + "\x01" * 1000], "unsafe redirect_uri"),
         ("token_endpoint_auth_method", "m" * 4000, "token_endpoint_auth_method"),
         ("token_endpoint_auth_method", "\U0010ffff" * 600, "token_endpoint_auth_method"),
+        ("grant_types", ["g" * 500] * 6, "grant_types"),
+        ("grant_types", ["\U0010ffff" * 600], "grant_types"),
+        ("response_types", ["r" * 500] * 6, "response_types"),
+        ("response_types", ["\U0010ffff" * 600], "response_types"),
     ],
     ids=[
         "client_name",
@@ -294,6 +298,10 @@ def test_a_client_name_cannot_forge_a_second_log_line(client, caplog):
         "escaped_redirect_uri",
         "auth_method",
         "escaped_auth_method",
+        "grant_types",
+        "escaped_grant_types",
+        "response_types",
+        "escaped_response_types",
     ],
 )
 def test_register_logs_a_bounded_prefix_of_what_the_caller_sent(client, caplog, field, value, logged):
@@ -433,6 +441,70 @@ def test_register_grants_mcp_when_asked_for_it_or_for_the_default(client, sessio
     assert cleanup_and_get(session, mcp_registered_clients, response.json()["client_id"])["scope"] == "mcp"
 
 
+@pytest.mark.parametrize(
+    "grant_types",
+    [
+        [],
+        ["client_credentials"],
+        ["implicit"],
+        ["password"],
+        ["authorization_code", "client_credentials"],
+        [""],
+    ],
+    ids=["empty", "client-credentials", "implicit", "password", "mixed", "blank"],
+)
+def test_register_refuses_unsupported_or_empty_grant_types_and_stores_nothing(client, session, grant_types):
+    response = client.post("/oauth/register", json={"redirect_uris": [CLIENT_REDIRECT], "grant_types": grant_types})
+
+    assert response.status_code == 400
+    detail = response.json()["detail"]
+    assert detail == "invalid_client_metadata: grant_types must be one or more of authorization_code, refresh_token"
+    assert session.exec(select(func.count()).select_from(McpRegisteredClientRecord)).one() == 0
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ({}, ["authorization_code"]),
+        ({"grant_types": ["authorization_code"]}, ["authorization_code"]),
+        ({"grant_types": ["authorization_code", "refresh_token"]}, ["authorization_code", "refresh_token"]),
+        ({"grant_types": ["refresh_token", "authorization_code"]}, ["refresh_token", "authorization_code"]),
+        ({"grant_types": ["refresh_token"]}, ["refresh_token"]),
+    ],
+    ids=["omitted", "code-only", "code-and-refresh", "refresh-and-code", "refresh-only"],
+)
+def test_register_accepts_supported_grant_types(client, session, body, expected):
+    response = client.post("/oauth/register", json={"redirect_uris": [CLIENT_REDIRECT], **body})
+
+    assert response.status_code == 201, response.text
+    assert response.json()["grant_types"] == expected
+    assert cleanup_and_get(session, mcp_registered_clients, response.json()["client_id"])["grant_types"] == expected
+
+
+@pytest.mark.parametrize(
+    "response_types",
+    [[], ["token"], ["id_token"], ["code", "token"], [""]],
+    ids=["empty", "token", "id-token", "mixed", "blank"],
+)
+def test_register_refuses_unsupported_or_empty_response_types_and_stores_nothing(client, session, response_types):
+    response = client.post(
+        "/oauth/register", json={"redirect_uris": [CLIENT_REDIRECT], "response_types": response_types}
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "invalid_client_metadata: response_types must be code"
+    assert session.exec(select(func.count()).select_from(McpRegisteredClientRecord)).one() == 0
+
+
+@pytest.mark.parametrize("body", [{}, {"response_types": ["code"]}], ids=["omitted", "code"])
+def test_register_accepts_supported_response_types(client, session, body):
+    response = client.post("/oauth/register", json={"redirect_uris": [CLIENT_REDIRECT], **body})
+
+    assert response.status_code == 201, response.text
+    assert response.json()["response_types"] == ["code"]
+    assert cleanup_and_get(session, mcp_registered_clients, response.json()["client_id"])["response_types"] == ["code"]
+
+
 def test_register_reports_one_problem_however_many_the_body_holds(client):
     """The refusal must not grow with the body: a flood of wrong elements is not a flood of detail."""
     body = {"redirect_uris": [0] * ((mcp_oauth.MAX_BODY_BYTES - 100) // 2)}
@@ -495,8 +567,21 @@ def test_register_refuses_an_auth_method_the_token_endpoint_does_not_implement(c
         ("token_endpoint_auth_method", "<script>alert(1)</script>", "alert(1)"),
         ("redirect_uris", ["http://evil.example/" + "a" * 1000], "evil.example"),
         ("redirect_uris", ["javascript:alert(1)"], "javascript:"),
+        ("grant_types", ["bad-grant-" + "g" * 1000], "bad-grant-"),
+        ("grant_types", ["<script>alert(1)</script>"], "alert(1)"),
+        ("response_types", ["bad-response-" + "r" * 1000], "bad-response-"),
+        ("response_types", ["<script>alert(1)</script>"], "alert(1)"),
     ],
-    ids=["long_auth_method", "markup_auth_method", "long_redirect_uri", "javascript_redirect_uri"],
+    ids=[
+        "long_auth_method",
+        "markup_auth_method",
+        "long_redirect_uri",
+        "javascript_redirect_uri",
+        "long_grant_type",
+        "markup_grant_type",
+        "long_response_type",
+        "markup_response_type",
+    ],
 )
 def test_register_refusals_do_not_reflect_submitted_values(client, field, value, marker):
     """Refused registration responses explain the rule without echoing caller input back (#1989)."""
@@ -1135,6 +1220,48 @@ def test_a_refresh_grant_is_refused_for_a_client_that_did_not_register_refresh_t
     assert response.status_code == 400
     assert response.json()["error"] == "unauthorized_client"
     assert session.exec(select(func.count()).select_from(McpRefreshTokenRecord)).one() == 1
+
+
+def test_a_code_exchange_is_refused_for_a_client_that_did_not_register_authorization_code(client, session):
+    """A client without the authorization_code grant cannot redeem a code, and leaves the code unconsumed."""
+    registered = _register(client, grant_types=["refresh_token"])
+    code = _seed_code(session, registered["client_id"], "verifier")
+
+    response = _token(client, code=code, client_id=registered["client_id"], code_verifier="verifier")
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "unauthorized_client"
+    assert "authorization_code" in response.json()["error_description"]
+    assert cleanup_and_get(session, mcp_auth_codes, code) is not None
+    assert session.exec(select(func.count()).select_from(McpRefreshTokenRecord)).one() == 0
+
+
+def test_a_code_exchange_is_refused_for_a_legacy_client_without_authorization_code(client, session):
+    """A registration stored before grant_types validation cannot redeem a code without authorization_code."""
+    cleanup_and_store(
+        session,
+        mcp_registered_clients,
+        "legacy-client",
+        {
+            "client_secret": credential_digest("secret"),
+            "redirect_uris": [CLIENT_REDIRECT],
+            "client_name": "Legacy",
+            "grant_types": ["client_credentials"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "none",
+            "scope": "mcp",
+            "expires_at": datetime.now(UTC) + timedelta(hours=1),
+        },
+    )
+    code = _seed_code(session, "legacy-client", "verifier")
+
+    response = _token(client, code=code, client_id="legacy-client", code_verifier="verifier")
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "unauthorized_client"
+    assert "authorization_code" in response.json()["error_description"]
+    assert cleanup_and_get(session, mcp_auth_codes, code) is not None
+    assert session.exec(select(func.count()).select_from(McpRefreshTokenRecord)).one() == 0
 
 
 def test_a_code_exchange_issues_tokens_without_a_response(client, session):
