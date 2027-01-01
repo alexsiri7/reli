@@ -97,3 +97,56 @@ When the signing secret is missing or shorter than 32 bytes, or any sign-in sett
 - WHEN the service boots
 - THEN the MCP endpoint refuses every request
 - AND the health check reports healthy
+
+### Requirement: Requests are rate limited
+
+Requests SHALL be limited per minute, by default to 5 for client registration, 10 for the other sign-in and OAuth routes, and 60 for the data routes, the MCP endpoint and discovery. A request over the limit SHALL be refused with 429 and a `Retry-After` header. In that last group a request with an admitted credential SHALL be counted by its account; every other request SHALL be counted by its client address. The health check and the page itself SHALL NOT be limited.
+
+#### Scenario: A flood without a credential
+- GIVEN a caller without a credential has used up its address's limit on the data routes
+- WHEN it sends another request
+- THEN the request is refused with 429 and says when to retry
+- AND the signed-in owner's requests from the same address are still answered
+
+### Requirement: What an anonymous caller can store is bounded
+
+A request body on an OAuth route over 8 KB SHALL be refused with 413. Every store of sign-in state SHALL have a fixed cap. At its cap, a store a caller without a credential can write to — client registrations and sign-ins in flight — SHALL evict the entry nearest expiry, so that a flood cannot lock the owner out for longer than it lasts.
+
+#### Scenario: A flood of registrations
+- GIVEN the store of client registrations is at its cap
+- WHEN another client registers
+- THEN the registration nearest expiry is removed and the new one is stored
+
+#### Scenario: An oversized body
+- GIVEN a caller without a credential
+- WHEN it posts a registration larger than 8 KB
+- THEN the request is refused with 413 and nothing is stored
+
+### Requirement: A full store never displaces a live credential
+
+At its cap, the store of authorization codes, of live refresh tokens or of revoked sessions SHALL refuse a new entry with 503 rather than evict one, because evicting would end a live session or bring a revoked one back.
+
+#### Scenario: Refresh tokens at the cap
+- GIVEN the store of live refresh tokens is at its cap
+- WHEN a connector completes a new sign-in and exchanges its code
+- THEN the exchange is refused with 503
+- AND every connector already signed in keeps working
+
+### Requirement: A cookie write comes only from Reli's own page
+
+The writes a session cookie can make — signing out and rejecting a preference — SHALL be refused with 403, changing nothing, unless the request's `Origin` is Reli's own base URL. When no base URL is configured, every such write SHALL be refused.
+
+#### Scenario: A rejection sent by another site
+- GIVEN a browser signed in to the web view
+- WHEN a page on a sibling subdomain posts a preference rejection with the browser's cookie
+- THEN it is refused with 403
+- AND the preference is unchanged and nothing is journalled
+
+### Requirement: A signed token works only on the deploy that issued it
+
+Every MCP access token and web session token SHALL name the deploy that issued it, and one naming any other issuer SHALL be refused, even when both deploys share a signing secret.
+
+#### Scenario: A staging token presented to production
+- GIVEN staging and production share a signing secret and have different base URLs
+- WHEN an access token or session token staging issued is presented to production
+- THEN it is refused with 401

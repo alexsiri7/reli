@@ -246,9 +246,34 @@ A Thing tagged "#FromInbox" SHALL be introduced as found in the inbox, so the ow
 - WHEN the owner says it does not need tracking
 - THEN it is archived as "claude_interactive" in the same turn
 
+### Requirement: Unasked morning questions wait for a later morning
+
+The morning conversation SHALL keep the queued questions it has not yet asked in its heartbeat Thing's notes, shortening that list before it asks each one. A question that gets no answer because nobody is there SHALL end the run. A later morning SHALL put each question left over at the front of its group, except that one whose Thing is no longer active SHALL be dropped, and one whose Thing is already in that morning's queue SHALL keep its place there and not be listed twice.
+
+#### Scenario: The owner leaves partway
+- GIVEN a morning with five questions, of which the owner answered two and left the third unanswered
+- AND the Things behind the last two are still active and not in the next morning's own queue
+- WHEN the next morning conversation builds its questions
+- THEN each of the two never asked goes to the front of its group
+
+#### Scenario: A left-over question whose Thing changed overnight
+- GIVEN two questions left over, one about a Thing since archived and one about a Thing the new briefing raises again
+- WHEN the next morning conversation builds its questions
+- THEN the first is dropped
+- AND the second is asked once, where the new queue already placed it
+
+### Requirement: The morning records each queued question it asks
+
+Before asking a question from its queue, the morning conversation SHALL record it under the day's date in its heartbeat Thing's notes, and SHALL drop dates more than 14 days old. The journal question and its follow-up are not queued and SHALL NOT be recorded there. The weekly answer rate SHALL count the morning's questions from this record, so a question never asked is not counted as unanswered.
+
+#### Scenario: Two questions never reached
+- GIVEN a morning with five queued questions of which three were asked
+- WHEN the learning pass measures the week's answer rate
+- THEN that morning counts as three questions
+
 ### Requirement: A missed run is noticed in-session
 
-Each task SHALL own one never-archived Thing tagged "#ScheduledTask" and end every run by setting its check-in date to tomorrow. A heartbeat still due SHALL mean that run did not complete: the next resolution pass SHALL note it first in the briefing's decisions and the morning conversation SHALL say so in its first line. No external watcher SHALL be used to detect it.
+Each task SHALL own one never-archived Thing tagged "#ScheduledTask" and set its check-in date to tomorrow on every run: the overnight passes as their last step, the morning conversation before its first question, because the owner may never reply. A heartbeat still due SHALL mean that run did not complete: the next resolution pass SHALL note it first in the briefing's decisions and the morning conversation SHALL say so in its first line. No external watcher SHALL be used to detect it.
 
 #### Scenario: Learning pass did not run
 - GIVEN the "Learning pass" heartbeat is dated yesterday

@@ -92,6 +92,43 @@ CI SHALL install backend dependencies from the committed lockfile and refuse a l
 - WHEN CI runs
 - THEN the audit fails and the staging pipeline does not deploy it
 
+### Requirement: Workflow actions are pinned to commits
+
+Every action and reusable workflow a workflow uses SHALL be named by its full commit hash rather than a tag or branch, because either can be moved to unreviewed code without the workflow changing. A check SHALL fail the build if one is not.
+
+#### Scenario: An action used by its tag
+- GIVEN a workflow step that uses an action by a version tag
+- WHEN CI runs
+- THEN the gate fails naming that action
+
+### Requirement: Unsafe changes wait for the owner
+
+When a pull request closes an issue labelled as vetted only by automated screening, without the owner's approval label, a check SHALL fail if it makes a change on the denylist, so that the owner reviews it. The check and its denylist SHALL come from the base branch, so a pull request cannot loosen them.
+
+#### Scenario: A screened issue's fix edits a workflow
+- GIVEN an issue vetted only by automated screening
+- WHEN a pull request closing it changes a workflow file
+- THEN the check fails naming that file, so the owner reviews it
+
+#### Scenario: The owner approved the issue
+- GIVEN an issue that also carries the owner's approval label
+- WHEN a pull request closing it changes a workflow file
+- THEN the check passes
+
+### Requirement: The denylist names the unsafe changes
+
+The denylist SHALL match listed patterns, not intent: CI, deploy, config and agent-instruction paths; paths containing a secret or auth word, except Markdown, fixtures and snapshots; in the manifest sections it compares, new dependencies or sources and added or changed scripts, overrides or build settings; added lines with a listed process, environment or socket call; and added migration SQL, outside single quotes, with a listed statement or a listed schema's table after a keyword like TABLE.
+
+#### Scenario: A migration reaches a shared schema
+- GIVEN an issue vetted only by automated screening
+- WHEN a pull request closing it adds a `.sql` migration containing `ALTER TABLE public.example ADD COLUMN note text`
+- THEN the check fails naming the "public" schema
+
+#### Scenario: A package script is edited
+- GIVEN an issue vetted only by automated screening
+- WHEN a pull request closing it changes a script in the web view's package manifest
+- THEN the check fails naming that manifest
+
 ### Requirement: Images are pulled by digest and kept patched
 
 Every base image the Dockerfile builds from or copies out of, every container and service image a workflow job runs, and every third-party service image a compose file names, SHALL be named by a content digest rather than a tag alone, because a tag can be repointed without the file changing. Dependabot SHALL keep moving the Dockerfile's and compose files' digests, and nothing in its configuration SHALL stop a patch update to them. A check SHALL fail the build if either does not hold.
@@ -115,6 +152,85 @@ The service SHALL run on Postgres from a required connection string with no fall
 - WHEN the service starts
 - THEN it refuses to start with a message naming the missing setting
 
+### Requirement: Production runs the signed image staging proved
+
+CI SHALL sign each image it publishes from main. The deploy pipeline SHALL refuse an image without that signature, deploy it to staging first, and release to production only after staging answers its health check. Production SHALL receive the exact content digest staging ran, so a tag moved in between changes nothing.
+
+#### Scenario: Staging does not become healthy
+- GIVEN a signed image deployed to staging
+- WHEN staging never answers its health check
+- THEN the pipeline fails and production is not deployed
+
+#### Scenario: An unsigned image
+- GIVEN an image that does not carry CI's signature
+- WHEN the pipeline tries to deploy it
+- THEN it is refused before anything is sent to the host
+
+### Requirement: The container runs without privileges
+
+The image SHALL run the service as a non-root user. Every compose service that runs the image SHALL drop all Linux capabilities, block privilege gain and use a read-only root filesystem. A check SHALL fail the build if any of these does not hold.
+
+#### Scenario: A compose service left unhardened
+- GIVEN a compose service that runs Reli's image with a writable root filesystem
+- WHEN CI runs
+- THEN the gate fails naming that service
+
+### Requirement: A deploy verifies its database server
+
+On a deploy, the service and its migrations SHALL connect to the database only over TLS, verifying the server's identity against the CA certificate bundled with the service, and SHALL refuse to start when the connection string names a weaker mode or the certificate does not verify. Outside a deploy, a connection string that names no TLS mode SHALL require TLS, and one that names a mode SHALL keep it.
+
+#### Scenario: A weaker mode on a deploy
+- GIVEN a deploy whose connection string asks for TLS without verification
+- WHEN the service starts
+- THEN it refuses to start with a message naming the mode
+
+### Requirement: No database statement runs without end
+
+The service SHALL ask the database to cancel any statement that runs longer than 30 seconds, so that one request cannot hold a connection indefinitely. Where a connection pooler ignores that request, the same limit SHALL be set as the database role's default. Migrations SHALL be exempt.
+
+#### Scenario: A runaway read
+- GIVEN a request whose database statement has run for 30 seconds
+- WHEN the limit is reached
+- THEN the database cancels the statement and the request fails
+
+#### Scenario: A long migration
+- GIVEN a migration that needs more than 30 seconds
+- WHEN the service boots
+- THEN the migration is not cancelled by the limit
+
+### Requirement: Logs leave out private data
+
+The access log SHALL leave out client addresses and query strings, which carry sign-in codes. A database error SHALL be cut to its first line and reported without its bound parameters, because the rest quotes the Thing being written.
+
+#### Scenario: Google's callback
+- GIVEN a sign-in returning from Google with a code in its URL
+- WHEN the request is logged
+- THEN the line holds the path and neither the query string nor the client address
+
+#### Scenario: A failed write
+- GIVEN a database error raised while writing a Thing
+- WHEN it is logged
+- THEN the lines in which the database quotes the Thing are left out
+
+### Requirement: Error reports leave out private data
+
+Error reports SHALL be sent to a monitoring service only when one is configured. They SHALL carry no request body, no local variables and no MCP request data, tool arguments included, and for a sign-in or OAuth route no query string or cookies either.
+
+#### Scenario: A failure at the token exchange
+- GIVEN error reporting is configured
+- WHEN the OAuth token route fails
+- THEN the failure is reported
+- AND the report holds no client secret, code or token from the request
+
+### Requirement: A deploy hides its API documentation
+
+On a deploy, or wherever the setting that hides them is on, the API schema and the interactive documentation pages SHALL answer 404. A local run SHALL keep them.
+
+#### Scenario: Asking a deploy for its schema
+- GIVEN a running deploy
+- WHEN a caller requests the API schema or a documentation page
+- THEN it gets 404
+
 ### Requirement: Every response carries security headers
 
 Every response SHALL carry security headers, including a content security policy restricted to the service's own origin.
@@ -132,3 +248,12 @@ The deployed image SHALL contain only the running service and its web view, not 
 - GIVEN the image built for deployment
 - WHEN its contents are listed
 - THEN it holds the running service and its web view and no retired reference code
+
+### Requirement: Web data responses are not cached
+
+Every response under the web view's data routes, refusals included, SHALL be marked `Cache-Control: no-store`, so that neither the graph nor the signed-in identity outlives the session in a browser or proxy cache.
+
+#### Scenario: Reading a Thing in the web view
+- GIVEN a signed-in browser
+- WHEN it requests a Thing's detail
+- THEN the response carries `Cache-Control: no-store`
